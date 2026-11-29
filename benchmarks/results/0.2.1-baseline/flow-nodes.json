@@ -1,0 +1,9 @@
+{
+  "suite": "flow-nodes",
+  "label": "0.2.1-baseline",
+  "recordedAt": "2026-11-29T16:03:31.006Z",
+  "count": 1000,
+  "identityRetention": 0,
+  "retainedNodes": 0,
+  "buildMsMedian": 0.08
+}

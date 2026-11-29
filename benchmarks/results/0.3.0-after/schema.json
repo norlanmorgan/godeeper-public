@@ -1,0 +1,9 @@
+{
+  "suite": "schema",
+  "label": "0.3.0-after",
+  "recordedAt": "2026-11-29T16:34:19.901Z",
+  "tables": 15,
+  "indexDefinitions": 11,
+  "hasNodesCompositeIndex": true,
+  "hasCanvasUserIndex": false
+}

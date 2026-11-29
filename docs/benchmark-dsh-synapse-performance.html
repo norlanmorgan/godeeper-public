@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>dsh-synapse 性能评估与 GoDeeper 借鉴清单</title>
+<style>
+  :root {
+    --paper: #f7f4ee;
+    --paper-2: #fffdf8;
+    --ink: #1f2328;
+    --ink-2: #4b5563;
+    --ink-3: #7a8290;
+    --line: #e3ddd1;
+    --line-2: #cfc7b8;
+    --accent: #23655a;
+    --accent-soft: #e6f0ec;
+    --warn: #9a5b17;
+    --warn-soft: #fbf0df;
+    --danger: #a33a3a;
+    --danger-soft: #fbeaea;
+    --code-bg: #efeae0;
+    --shadow: 0 1px 2px rgba(31, 35, 40, .04), 0 8px 24px rgba(31, 35, 40, .05);
+    --mono: "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --serif: "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 600px at 100% -10%, #eef3ef 0%, transparent 60%),
+      var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
+  }
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 0; max-width: 1280px; margin: 0 auto; }
+  nav.toc {
+    position: sticky; top: 0; align-self: start;
+    height: 100vh; overflow-y: auto;
+    padding: 40px 20px 40px 28px;
+    border-right: 1px solid var(--line);
+    font-size: 13px;
+  }
+  nav.toc .brand { font-weight: 700; letter-spacing: .02em; font-size: 13px; color: var(--accent); margin-bottom: 4px; }
+  nav.toc .sub { color: var(--ink-3); font-size: 12px; margin-bottom: 22px; }
+  nav.toc a { display: block; padding: 5px 0 5px 10px; color: var(--ink-2); text-decoration: none; border-left: 2px solid transparent; }
+  nav.toc a:hover { color: var(--ink); border-left-color: var(--line-2); }
+  nav.toc a.active { color: var(--accent); border-left-color: var(--accent); font-weight: 600; }
+  nav.toc .group { margin-top: 18px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); }
+  main { padding: 52px 56px 96px; min-width: 0; }
+  header.hero { margin-bottom: 44px; }
+  .kicker { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  h1 { font-family: var(--serif); font-size: 40px; line-height: 1.2; margin: 12px 0 14px; letter-spacing: -.01em; font-weight: 600; }
+  .lede { font-size: 17px; color: var(--ink-2); max-width: 760px; margin: 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; color: var(--ink-2); background: var(--paper-2); }
+  .chip b { color: var(--ink); font-weight: 600; }
+  h2 { font-family: var(--serif); font-size: 27px; font-weight: 600; margin: 54px 0 16px; padding-top: 8px; letter-spacing: -.005em; }
+  h2 .num { color: var(--accent); font-size: 15px; font-family: var(--mono); margin-right: 10px; vertical-align: 3px; }
+  h3 { font-size: 17px; margin: 32px 0 10px; }
+  h4 { font-size: 14px; margin: 22px 0 8px; color: var(--ink-2); }
+  p { margin: 10px 0; }
+  ul, ol { margin: 10px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(35, 101, 90, .28); }
+  a:hover { border-bottom-color: var(--accent); }
+  .card { background: var(--paper-2); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; box-shadow: var(--shadow); margin: 18px 0; }
+  .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 10px 10px 0; padding: 14px 18px; margin: 18px 0; }
+  .callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+  .callout.danger { border-left-color: var(--danger); background: var(--danger-soft); }
+  .callout .label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--accent); display: block; margin-bottom: 4px; }
+  .callout.warn .label { color: var(--warn); }
+  .callout.danger .label { color: var(--danger); }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0 22px; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); font-weight: 700; background: rgba(227, 221, 209, .28); }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: rgba(227, 221, 209, .16); }
+  code, .mono { font-family: var(--mono); font-size: .88em; background: var(--code-bg); border-radius: 4px; padding: 1px 5px; }
+  .ref { font-family: var(--mono); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+  pre { background: #24292f; color: #e6edf3; border-radius: 10px; padding: 16px 18px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; }
+  pre .c { color: #8b949e; }
+  pre .k { color: #ffa657; }
+  pre .s { color: #a5d6ff; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .stat { background: var(--paper-2); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .stat .v { font-family: var(--serif); font-size: 26px; line-height: 1.1; color: var(--accent); }
+  .stat .l { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+  .pill { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; }
+  .pill.p0 { background: var(--danger-soft); color: var(--danger); }
+  .pill.p1 { background: var(--warn-soft); color: var(--warn); }
+  .pill.p2 { background: var(--accent-soft); color: var(--accent); }
+  .diagram { width: 100%; height: auto; display: block; }
+  .figcap { font-size: 12px; color: var(--ink-3); margin-top: 8px; text-align: center; }
+  .footnote { font-size: 12.5px; color: var(--ink-3); }
+  hr { border: none; border-top: 1px solid var(--line); margin: 40px 0; }
+  .decision-table td:first-child { font-weight: 600; width: 15%; }
+  .decision-table td:nth-child(2) { width: 30%; }
+  .route { display: grid; grid-template-columns: 42px 1fr; gap: 14px; }
+  .route .stage { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 700; padding-top: 20px; }
+  .route .body { border-left: 1px solid var(--line-2); padding: 0 0 18px 20px; }
+  .route .body h4 { margin-top: 18px; }
+  .tick { color: var(--accent); font-weight: 700; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    nav.toc { display: none; }
+    main { padding: 32px 20px 64px; }
+    h1 { font-size: 30px; }
+    .grid2, .grid3 { grid-template-columns: 1fr; }
+  }
+  @media print {
+    nav.toc { display: none; }
+    .layout { grid-template-columns: 1fr; }
+    main { padding: 0; }
+    body { background: #fff; }
+    .card { box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc">
+    <div class="brand">GoDeeper · 技术评估</div>
+    <div class="sub">对标 dsh-synapse 0.5.11</div>
+    <a href="#summary">结论速览</a>
+    <a href="#compare">两个项目是什么</a>
+    <div class="group">Synapse 拆解</div>
+    <a href="#model">四层数据模型</a>
+    <a href="#frontend">前端：可见性与增量</a>
+    <a href="#backend">后端：投影与预算</a>
+    <a href="#write">写入与存储</a>
+    <a href="#matrix">机制清单</a>
+    <div class="group">GoDeeper 现状</div>
+    <a href="#gd-flow">当前数据流</a>
+    <a href="#gd-fe">前端瓶颈</a>
+    <a href="#gd-be">后端瓶颈</a>
+    <div class="group">行动</div>
+    <a href="#borrow">借鉴清单 P0/P1/P2</a>
+    <a href="#avoid">不建议照搬</a>
+    <a href="#decisions">决策记录</a>
+    <a href="#roadmap">实施阶段与验收</a>
+    <a href="#metrics">度量基线</a>
+    <a href="#evidence">证据索引</a>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <div class="kicker">Performance Benchmark · Architecture Review</div>
+      <h1>dsh-synapse 性能评估<br />与 GoDeeper 可借鉴清单</h1>
+      <p class="lede">
+        这不是一份“对方用了什么库”的对比，而是一份<strong>资源边界设计</strong>的拆解：Synapse 如何在几万条会话记录上保持画布可拖、可缩、可流式更新，以及 GoDeeper 当前在哪些具体代码路径上放大了 CPU、内存、网络与数据库成本。
+      </p>
+      <div class="meta">
+        <span class="chip"><b>评估对象</b> dsh-synapse v0.5.11</span>
+        <span class="chip"><b>对照项目</b> GoDeeper v0.2.1</span>
+        <span class="chip"><b>日期</b> 2026-11-29</span>
+        <span class="chip"><b>方法</b> 源码通读 + 调用路径分析</span>
+      </div>
+    </header>
+
+    <section id="summary">
+      <h2><span class="num">01</span>结论速览</h2>
+      <div class="grid3">
+        <div class="stat"><div class="v">4 层</div><div class="l">真值 / 投影 / 布局 / 正文分离</div></div>
+        <div class="stat"><div class="v">80 / 320</div><div class="l">详细 / 概览模式下挂载的卡片上限</div></div>
+        <div class="stat"><div class="v">16 MiB</div><div class="l">浏览器正文 LRU 的字节预算</div></div>
+      </div>
+      <div class="callout">
+        <span class="label">核心判断</span>
+        Synapse 的性能不是靠“更快的框架”，而是靠<strong>把不可控的规模变成可计量的预算</strong>：只挂载视野内的卡片、只保存 280 字预览、正文按字节预算分页、流式更新合帧到 rAF、事件突发合并成一次写盘、失败条目每次访问只重试一次。GoDeeper 目前的瓶颈恰好相反——<strong>全量渲染、全量保存、全量快照、无索引</strong>，规模一上来就会同时打爆主线程、网络与数据库。
+      </div>
+      <p>最值得优先借鉴的五件事，按投入产出比排序：</p>
+      <ol>
+        <li><strong>视野内渲染 + 节点组件 memo</strong>：先让 DOM 与 Markdown 解析量随“看得见的卡片”增长，而不是随总节点数增长。</li>
+        <li><strong>保存从“全量快照”改为“增量 delta + 批量 upsert”</strong>：去掉每 2 秒一次的全量 JSON 上传和 <code>replace=true</code> 的全删全插。</li>
+        <li><strong>快照瘦身</strong>：图片走对象存储、<code>timeline</code> 截断、正文与布局分层加载。</li>
+        <li><strong>拖拽路径去 O(N²)</strong>：用空间网格替代 <code>resolveOverlaps</code> 的全量两两比较，撤销栈用结构共享替代 <code>structuredClone</code>。</li>
+        <li><strong>把已存在但闲置的 SSE 真正接上</strong>，并补齐 abort / 退款 / 错误事件。</li>
+      </ol>
+    </section>
+
+    <section id="compare">
+      <h2><span class="num">02</span>两个项目是什么</h2>
+      <table>
+        <thead><tr><th>维度</th><th>dsh-synapse</th><th>GoDeeper</th></tr></thead>
+        <tbody>
+          <tr><td>形态</td><td>DeepSeek Harness 的插件（Cordis bundle），复用宿主 Web Server，不另起服务</td><td>独立全栈应用：Next.js 前端 + Hono API + Postgres</td></tr>
+          <tr><td>画布技术</td><td>原生 DOM + 自研 keyed morph，无前端框架</td><td>React 19 + React Flow 12 + Zustand</td></tr>
+          <tr><td>数据真值</td><td>DSH session log（插件只读、只投影）</td><td>Postgres：<code>canvases.snapshot</code>（JSONB）+ <code>nodes</code> 镜像表</td></tr>
+          <tr><td>画布规模特征</td><td>“一卡一轮对话”，历史越长卡片越多，正文可达数十 KB</td><td>“一卡一个笔记/任务/结果”，节点正文可长、可含图片</td></tr>
+          <tr><td>AI 关系</td><td>不碰模型；只镜像 DSH 已提交的流式回复</td><td>自己调用模型（BYOK / 托管），AI 结果写回节点</td></tr>
+          <tr><td>性能主战场</td><td>历史规模 × 画布挂载 × 正文加载 × 内存预算</td><td>节点规模 × 重渲染 × 保存体积 × 数据库往返</td></tr>
+        </tbody>
+      </table>
+      <p class="footnote">一个容易忽略的事实：GoDeeper 后端已经在用 <code>@deepseek-ai/cordis</code> 与 <code>@deepseek-ai/dsh-llm</code>（<span class="ref">backend/src/ai-harness/runtime.ts:1-3</span>），与 Synapse 属于同一套 LLM 运行时生态。因此 Synapse 在流式、取消、共享上下文上的做法，对 GoDeeper 是可直接落地的，而不是跨技术栈的类比。</p>
+    </section>
+
+    <section id="model">
+      <h2><span class="num">03</span>Synapse 的设计思路：四层数据模型</h2>
+      <p>Synapse 把“会话内容”和“画布表现”彻底分开，并且只持久化后者的一小部分：</p>
+      <div class="card">
+        <svg class="diagram" viewBox="0 0 860 300" role="img" aria-label="Synapse 四层数据模型示意图">
+          <defs>
+            <marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" fill="#8a938f"/>
+            </marker>
+          </defs>
+          <rect x="20" y="26" width="190" height="86" rx="10" fill="#e6f0ec" stroke="#23655a"/>
+          <text x="115" y="56" text-anchor="middle" font-family="Georgia,serif" font-size="15" fill="#1f2328">① 真值</text>
+          <text x="115" y="78" text-anchor="middle" font-size="11.5" fill="#4b5563">DSH session log</text>
+          <text x="115" y="96" text-anchor="middle" font-size="11.5" fill="#4b5563">（完整消息 / 工具过程）</text>
+
+          <rect x="250" y="26" width="190" height="86" rx="10" fill="#fffdf8" stroke="#cfc7b8"/>
+          <text x="345" y="56" text-anchor="middle" font-family="Georgia,serif" font-size="15" fill="#1f2328">② 投影</text>
+          <text x="345" y="78" text-anchor="middle" font-size="11.5" fill="#4b5563">卡片 + 轮次 + 分支</text>
+          <text x="345" y="96" text-anchor="middle" font-size="11.5" fill="#4b5563">只存 280 字预览</text>
+
+          <rect x="480" y="26" width="170" height="86" rx="10" fill="#fffdf8" stroke="#cfc7b8"/>
+          <text x="565" y="56" text-anchor="middle" font-family="Georgia,serif" font-size="15" fill="#1f2328">③ 布局</text>
+          <text x="565" y="78" text-anchor="middle" font-size="11.5" fill="#4b5563">坐标 / 折叠 / 工作区</text>
+          <text x="565" y="96" text-anchor="middle" font-size="11.5" fill="#4b5563">workspaces.json</text>
+
+          <rect x="680" y="26" width="160" height="86" rx="10" fill="#fbf0df" stroke="#9a5b17"/>
+          <text x="760" y="56" text-anchor="middle" font-family="Georgia,serif" font-size="15" fill="#1f2328">④ 正文</text>
+          <text x="760" y="78" text-anchor="middle" font-size="11.5" fill="#4b5563">按需 / 分页 / 预算</text>
+          <text x="760" y="96" text-anchor="middle" font-size="11.5" fill="#4b5563">GET /threads/:id/full</text>
+
+          <path d="M210 69 H245" stroke="#8a938f" stroke-width="1.4" marker-end="url(#arw)"/>
+          <path d="M440 69 H475" stroke="#8a938f" stroke-width="1.4" marker-end="url(#arw)"/>
+          <path d="M650 69 H675" stroke="#8a938f" stroke-width="1.4" marker-end="url(#arw)"/>
+          <path d="M565 112 V142 H760 V112" fill="none" stroke="#9a5b17" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#arw)"/>
+
+          <text x="430" y="176" text-anchor="middle" font-size="12.5" fill="#4b5563">画布只挂载“当前视野 ∩ 预算上限”的卡片；正文只在卡片可见或详情打开时请求</text>
+          <rect x="120" y="200" width="620" height="72" rx="10" fill="#f7f4ee" stroke="#e3ddd1"/>
+          <text x="430" y="226" text-anchor="middle" font-size="12.5" fill="#1f2328">预算链：512 KiB/响应 → 128 KiB/消息 → 64 KiB/正文 → 8 KiB/工具字段</text>
+          <text x="430" y="250" text-anchor="middle" font-size="12.5" fill="#4b5563">浏览器 16 MiB 正文 + 4 MiB Markdown；服务端日志 LRU 4 项 / 8 MiB</text>
+        </svg>
+        <div class="figcap">图 1 · Synapse 把“存什么、算什么、传什么”拆成四层，每层都有独立预算</div>
+      </div>
+      <p>关键推论：<strong>删除 <code>$DSH_HOME/synapse/</code> 只会丢布局，不会丢会话</strong>（<span class="ref">README.md:226</span>）。这正是 GoDeeper 可以借鉴的边界——布局是高频、小体量、可丢的；正文是低频、大体量、必须可恢复的；两者不该塞进同一个 JSONB 字段里每 2 秒整体重写。</p>
+    </section>
+
+    <section id="frontend">
+      <h2><span class="num">04</span>前端：可见性驱动的渲染</h2>
+
+      <h3>4.1 空间网格 + 分区域挂载</h3>
+      <p>Synapse 维护一个世界坐标网格索引（1024px 单元格，卡片 310×276），相机移动时只查询附近单元格，复杂度与“附近卡片数”成正比，而不是与历史总卡片数成正比（<span class="ref">browser-cache.js:14-71</span>）。</p>
+      <ul>
+        <li>视野外扩 <code>360px</code> 作为预取缓冲；详细模式最多挂载 <code>80</code> 张，缩放到 <code>&lt; 0.55</code> 的概览模式最多 <code>320</code> 张（<span class="ref">app.js:99-105</span>）。</li>
+        <li>每帧只处理一小批：详细模式 6 张 / 6ms，概览模式 20 张；剩余排队到下一帧，避免长任务（<span class="ref">app.js:2032-2065</span>）。</li>
+        <li>滚出视野的 DOM 立即 <code>remove()</code>，同时释放正文对象；缩小时改用“短预览”，<strong>从不解析完整流式回复</strong>（<span class="ref">app.js:1987-2006</span>）。</li>
+        <li>规划本身被节流，且计划键包含工作区、缩放档位、选中态和按 128px 取整的视口边界（<span class="ref">app.js:1953-1972</span>），手指连续拖动时旧计划自动作废。</li>
+      </ul>
+
+      <h3>4.2 增量 DOM：不改就不重建</h3>
+      <p>由于画布在每次投影 tick 和每个流式分片都会重算 HTML，直接 <code>innerHTML</code> 会销毁用户正按住的节点（点击就此丢失）。Synapse 自己实现了一套按 key 匹配的 morph：属性逐项 patch、子节点按 key 移动/插入/删除，并冻结“光标或选区所在的那一棵子树”（<span class="ref">app.js:2579-2699</span>）。</p>
+      <p>对 GoDeeper 的直接映射不是“也写一套 diff”，而是三点：</p>
+      <ol>
+        <li><strong>保持未变化节点的对象身份</strong>，让 React 的 reconciliation 真正生效；</li>
+        <li><strong>不要在输入/拖拽/流式期间重建整棵画布</strong>；</li>
+        <li><strong>流式分片合帧</strong>：<code>requestAnimationFrame</code> 合并为每帧一次补丁，手势期间不补丁（<span class="ref">app.js:3640-3673</span>）。</li>
+      </ol>
+
+      <h3>4.3 缩放与手势的帧预算</h3>
+      <ul>
+        <li>滚轮缩放按“待处理目标值”累加，乘性缩放，鼠标指向的世界坐标保持不动（<span class="ref">app.js:2920-2947</span>）。</li>
+        <li>动画在 <strong>对数空间</strong>用经过时间缓动，单帧时长上限 64ms，避免掉帧后突跳；结束后立即做一次区域规划（<span class="ref">app.js:2949-2972</span>）。</li>
+        <li>尊重 <code>prefers-reduced-motion</code>，直接跳到目标缩放（<span class="ref">app.js:2938-2942</span>）。</li>
+        <li>拖拽阈值按屏幕像素（5px），与缩放无关；拖拽期间只刷新受影响卡片的连接线（<span class="ref">app.js:891-926, 2067-2099</span>）。</li>
+      </ul>
+
+      <h3>4.4 浏览器端缓存与请求生命周期</h3>
+      <p><code>browser-cache.js</code> 是整份代码里最值得逐行看的文件。它用两个字节计费的 LRU（正文 16 MiB / 512 条，Markdown 4 MiB / 256 条，单条 Markdown 上限 512 KiB），外加一个有状态的加载器（<span class="ref">browser-cache.js:4-8, 73-108, 143-283</span>）：</p>
+      <ul>
+        <li><strong>wanted 上限 256</strong>：只跟踪当前屏幕真正想要的正文，防止超大视口把自己撑爆；</li>
+        <li><strong>2 个并发、每批 20 条、跟随 <code>nextCursor</code></strong>：服务端按字节预算可能提前截断，客户端必须继续翻页；</li>
+        <li><strong>每个条目每次访问只尝试一次</strong>：失败或被内存压力淘汰的条目不会形成“取回→淘汰→再取回”的死循环，换页/换详情才允许重试；</li>
+        <li><strong>离开视野即 abort</strong>，并且用请求身份 + 当前 wanted 的 revision 双重校验，避免旧响应覆盖新状态；</li>
+        <li><strong>详情面板插队</strong>：如果打开详情时两个后台批次正在跑，会取消一个后台批次，为 urgent 正文留出请求位（<span class="ref">browser-cache.js:179-187</span>）。</li>
+      </ul>
+      <div class="callout">
+        <span class="label">可迁移的工程原则</span>
+        缓存不是“加个 Map”，而是<strong>预算 + 请求身份 + 取消 + 重试语义</strong>四件套。缺任何一件，都会在真实网络和内存压力下退化成抖动。
+      </div>
+    </section>
+
+    <section id="backend">
+      <h2><span class="num">05</span>后端：投影、正文与字节预算</h2>
+
+      <h3>5.1 投影只存预览</h3>
+      <p>实时事件按会话缓冲，一个 microtask 内合并成一次投影；持久化再用 800ms 的尾随防抖合并（<span class="ref">index.js:37-40, 443-450, 1132-1146</span>）。投影写入的消息只保留 <code>text/length/truncated/kind/sourceSeq</code>，正文永远是引用（<span class="ref">index.js:654-697</span>）。</p>
+      <p>这解决了一个真实事故：把正文副本塞进工作区文件，曾让单个工作区达到数 MB 并拖死画布（issue #42，见 <span class="ref">docs/architecture.md:81</span>）。</p>
+
+      <h3>5.2 正文 API 的分级预算</h3>
+      <table>
+        <thead><tr><th>层级</th><th>限制</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td>请求</td><td><code>seqs ≤ 40</code>，<code>limit 1..20</code>，非负 <code>cursor</code></td><td>限制单次工作集，游标保证可续读</td></tr>
+          <tr><td>响应</td><td>序列化后 ≤ 512 KiB</td><td>防止一次响应打爆内存与网络</td></tr>
+          <tr><td>单条消息</td><td>≤ 128 KiB；其中正文 ≤ 64 KiB，每个工具字段 ≤ 8 KiB</td><td>长回答与超长工具输出可截断但可识别</td></tr>
+          <tr><td>工具过程</td><td>最多 12 条，总预算 64 KiB</td><td>折叠展示，保留“被省略”标记</td></tr>
+          <tr><td>日志读取</td><td>压缩快照 ≤ 8 MiB；单帧解压 ≤ 8 MiB；总解压 ≤ 32 MiB；单行 ≤ 2 MiB</td><td>防止 zstd 炸弹与超大 JSONL 行</td></tr>
+          <tr><td>服务端 LRU</td><td>最多 4 项 / 8 MiB 保守计费；相同读取共享 Promise；2 个 reader / 16 个 pending</td><td>限制并发解压与重复 IO</td></tr>
+        </tbody>
+      </table>
+      <p class="footnote">实现位置：<span class="ref">session-bodies.js:8-17, 28-75, 149-212, 215-264, 395-484</span>；路由与参数校验：<span class="ref">index.js:1161-1240</span>。</p>
+
+      <h3>5.3 为什么“字节预算”比“条数预算”重要</h3>
+      <p>一条 200 字的工具报错和一条 80 KB 的日志正文，条数相同但成本差 400 倍。Synapse 对消息、正文、工具字段分别设上限，并且按<strong>实际序列化后的 UTF-8 字节</strong>裁剪，而不是按 JS 字符数（<span class="ref">session-bodies.js:28-75</span>）。这避免了中文、emoji、转义字符把预算放大数倍。</p>
+    </section>
+
+    <section id="write">
+      <h2><span class="num">06</span>写入与存储：把突发合并成一次落盘</h2>
+      <ul>
+        <li><strong>防抖合并</strong>：事件投影 800ms 窗口内只写一次；离屏状态下不写。</li>
+        <li><strong>原子替换</strong>：先写临时文件，再 <code>rename</code>，避免读到半截 JSON（<span class="ref">index.js:497-498</span>）。</li>
+        <li><strong>跨进程锁</strong>：PID + token，识别 stale lock；拿不到锁的实例不写、也不删别人的锁（<span class="ref">index.js:509-570</span>）。</li>
+        <li><strong>失败保留 dirty</strong>：保存失败后 2 秒重试，而不是静默丢弃（<span class="ref">index.js:465-470</span>）。</li>
+        <li><strong>只读降级</strong>：文件读不出来时明确报错并保持只读，不用旧备份覆盖原文件（<span class="ref">README.md:202</span>）。</li>
+      </ul>
+      <div class="callout warn">
+        <span class="label">边界</span>
+        Synapse 自己承认单文件不是多写者数据库（<span class="ref">docs/architecture.md:69</span>）。GoDeeper 有 Postgres，不应该退回文件锁；但“合并写、原子写、失败重试”的语义应该保留，只是实现换成事务与条件更新。
+      </div>
+    </section>
+
+    <section id="matrix">
+      <h2><span class="num">07</span>机制清单（可直接对照参数）</h2>
+      <table>
+        <thead><tr><th>机制</th><th>代码位置</th><th>关键参数</th><th>解决的问题</th></tr></thead>
+        <tbody>
+          <tr><td>空间网格索引</td><td class="ref">browser-cache.js:14-71</td><td>cell 1024px，card 310×276</td><td>相机移动 O(附近) 而非 O(全量)</td></tr>
+          <tr><td>分区挂载</td><td class="ref">app.js:1964-2065</td><td>margin 360px；80 / 320 张；6 张/6ms；20 张/帧</td><td>DOM 数量与主线程长任务可控</td></tr>
+          <tr><td>概览降级</td><td class="ref">app.js:99-105, 1987-1989</td><td>zoom &lt; 0.55</td><td>缩小时不解析全文</td></tr>
+          <tr><td>keyed morph</td><td class="ref">app.js:2579-2699</td><td>data-morph-key / data-card-id / id</td><td>避免重建，保住点击与选区</td></tr>
+          <tr><td>流式合帧</td><td class="ref">app.js:3640-3673</td><td>每帧 1 次补丁；手势期跳过</td><td>流式 token 不打爆渲染</td></tr>
+          <tr><td>缩放缓动</td><td class="ref">app.js:2920-2972</td><td>65ms 平滑；单帧 ≤ 64ms；reduced-motion</td><td>缩放不掉帧、不突跳</td></tr>
+          <tr><td>正文预算</td><td class="ref">session-bodies.js:8-17</td><td>512K / 128K / 64K / 8K</td><td>大响应可截断、可续读</td></tr>
+          <tr><td>浏览器 LRU</td><td class="ref">browser-cache.js:4-8, 73-108</td><td>16MiB/512；4MiB/256；单条 512KiB</td><td>内存上限明确</td></tr>
+          <tr><td>加载器状态机</td><td class="ref">browser-cache.js:143-283</td><td>2 并发；批 20；wanted 256；每访问一次重试</td><td>防抖动循环、可取消</td></tr>
+          <tr><td>投影合并写</td><td class="ref">index.js:37-40, 443-450, 1132-1146</td><td>800ms 防抖 + microtask 批处理</td><td>事件突发不产生 N 次落盘</td></tr>
+          <tr><td>原子写 + 锁 + 重试</td><td class="ref">index.js:454-570</td><td>temp+rename；PID+token；2s 重试</td><td>不丢数据、不半截写</td></tr>
+          <tr><td>只读降级</td><td class="ref">index.js:475-528</td><td>外部修改检测 / stale lock</td><td>多实例下不静默覆盖</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="gd-flow">
+      <h2><span class="num">08</span>GoDeeper 当前数据流</h2>
+      <div class="card">
+        <svg class="diagram" viewBox="0 0 880 250" role="img" aria-label="GoDeeper 当前保存与加载路径">
+          <defs>
+            <marker id="arw2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" fill="#a33a3a"/>
+            </marker>
+          </defs>
+          <rect x="18" y="30" width="180" height="70" rx="9" fill="#fbeaea" stroke="#a33a3a"/>
+          <text x="108" y="58" text-anchor="middle" font-size="13" fill="#1f2328">任意节点变化</text>
+          <text x="108" y="78" text-anchor="middle" font-size="11" fill="#4b5563">拖动 / 编辑 / AI 回写</text>
+
+          <rect x="238" y="30" width="190" height="70" rx="9" fill="#fffdf8" stroke="#cfc7b8"/>
+          <text x="333" y="58" text-anchor="middle" font-size="13" fill="#1f2328">整个页面重渲染</text>
+          <text x="333" y="78" text-anchor="middle" font-size="11" fill="#4b5563">useCanvasStore() 无 selector</text>
+
+          <rect x="468" y="30" width="180" height="70" rx="9" fill="#fffdf8" stroke="#cfc7b8"/>
+          <text x="558" y="58" text-anchor="middle" font-size="13" fill="#1f2328">2s 防抖</text>
+          <text x="558" y="78" text-anchor="middle" font-size="11" fill="#4b5563">每次变化重置计时器</text>
+
+          <rect x="688" y="30" width="174" height="70" rx="9" fill="#fbeaea" stroke="#a33a3a"/>
+          <text x="775" y="58" text-anchor="middle" font-size="13" fill="#1f2328">全量快照 + 全量 upsert</text>
+          <text x="775" y="78" text-anchor="middle" font-size="11" fill="#4b5563">snapshot + syncNodes(replace)</text>
+
+          <path d="M198 65 H233" stroke="#a33a3a" stroke-width="1.4" marker-end="url(#arw2)"/>
+          <path d="M428 65 H463" stroke="#a33a3a" stroke-width="1.4" marker-end="url(#arw2)"/>
+          <path d="M648 65 H683" stroke="#a33a3a" stroke-width="1.4" marker-end="url(#arw2)"/>
+
+          <rect x="238" y="140" width="190" height="70" rx="9" fill="#fffdf8" stroke="#cfc7b8"/>
+          <text x="333" y="168" text-anchor="middle" font-size="13" fill="#1f2328">节点组件全量重渲染</text>
+          <text x="333" y="188" text-anchor="middle" font-size="11" fill="#4b5563">无 memo；Markdown 重新解析</text>
+
+          <rect x="468" y="140" width="180" height="70" rx="9" fill="#fbeaea" stroke="#a33a3a"/>
+          <text x="558" y="168" text-anchor="middle" font-size="13" fill="#1f2328">拖拽结束 O(16·N²)</text>
+          <text x="558" y="188" text-anchor="middle" font-size="11" fill="#4b5563">resolveOverlaps 两两比较</text>
+
+          <rect x="688" y="140" width="174" height="70" rx="9" fill="#fbeaea" stroke="#a33a3a"/>
+          <text x="775" y="168" text-anchor="middle" font-size="13" fill="#1f2328">undo 深拷贝</text>
+          <text x="775" y="188" text-anchor="middle" font-size="11" fill="#4b5563">structuredClone × 50 份</text>
+
+          <path d="M150 105 V175 H233" fill="none" stroke="#a33a3a" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#arw2)"/>
+          <text x="440" y="238" text-anchor="middle" font-size="12" fill="#4b5563">规模放大时，主线程、网络、数据库被同一条“全量”路径同时拖慢</text>
+        </svg>
+        <div class="figcap">图 2 · GoDeeper 的“全量”路径叠加：一次编辑会放大成页面重渲染 + 全量上传 + 全量写库</div>
+      </div>
+      <p>关键代码：自动保存在 <span class="ref">frontend/src/app/page.tsx:252-279</span>；真正保存动作在 <span class="ref">frontend/src/lib/canvas-store.ts:1645-1664</span>；后端接收在 <span class="ref">backend/src/routes/canvas.ts:52-77</span> 与 <span class="ref">backend/src/routes/node.ts:28-58</span>。</p>
+    </section>
+
+    <section id="gd-fe">
+      <h2><span class="num">09</span>GoDeeper 前端瓶颈（按严重度）</h2>
+      <table>
+        <thead><tr><th>#</th><th>问题</th><th>证据</th><th>后果</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>F1</td>
+            <td><strong>整个页面订阅整个 store</strong>：<code>useCanvasStore()</code> 无 selector，解构出 30+ 字段</td>
+            <td class="ref">page.tsx:119-154</td>
+            <td>任何字段（选中、保存状态、面板、流式）变化都重渲染画布页，React Flow 子树全部进入协调</td>
+          </tr>
+          <tr>
+            <td>F2</td>
+            <td><strong>flowNodes 每次全量重建</strong>：<code>nodes.map(node =&gt; ({...node, className}))</code></td>
+            <td class="ref">page.tsx:742-774</td>
+            <td>即使只改一个节点位置，所有节点对象身份都变，React Flow 认为全部节点更新；<code>selectedNodeIds.includes</code> 还是 O(N·S)</td>
+          </tr>
+          <tr>
+            <td>F3</td>
+            <td><strong>节点组件无 memo，且订阅整个 nodes 数组</strong></td>
+            <td class="ref">task-node.tsx:26；catalog-list.tsx:28；nodes/*.tsx</td>
+            <td>任一节点变化 → 所有节点组件重渲染 → 每个 <code>NodeMarkdown</code> 重新解析 Markdown（无缓存，<span class="ref">node-markdown.tsx:119-143</span>）</td>
+          </tr>
+          <tr>
+            <td>F4</td>
+            <td><strong>每个节点做一次全表 find</strong></td>
+            <td class="ref">node-shell.tsx:50</td>
+            <td>N 个节点 × N 次遍历 = O(N²)；每次 store 更新都执行</td>
+          </tr>
+          <tr>
+            <td>F5</td>
+            <td><strong>拖拽结束做 16 轮两两碰撞检测</strong></td>
+            <td class="ref">canvas-store.ts:516-583, 1182-1192</td>
+            <td>1000 节点约 1,600 万次矩形比较，松手瞬间明显卡顿</td>
+          </tr>
+          <tr>
+            <td>F6</td>
+            <td><strong>撤销栈深拷贝全量图</strong>：<code>structuredClone(nodes/edges)</code>，最多 50 份</td>
+            <td class="ref">canvas-store.ts:586-593</td>
+            <td>每次拖动结束都深拷贝；含 base64 图片时单次可达数 MB，50 份长期占用内存</td>
+          </tr>
+          <tr>
+            <td>F7</td>
+            <td><strong>自动保存被每次变化重置</strong>：effect 依赖 <code>[nodes, edges]</code>，先写 <code>saveState</code> 再开 2s 计时</td>
+            <td class="ref">page.tsx:252-279</td>
+            <td>拖动中每个 position change 都触发一次 store 写 + 重渲染；保存永远等待“最后一次改动”</td>
+          </tr>
+          <tr>
+            <td>F8</td>
+            <td><strong>快照体积失控</strong>：图片以 base64 data URL 存在节点里；<code>timeline</code> 无上限；OCR/catalog 全量入快照</td>
+            <td class="ref">image-import.ts:47-79；canvas-store.ts:272, 399-401；params.ts:25</td>
+            <td>5 MiB 请求体上限容易被图片顶爆；每次保存都重传全部图片</td>
+          </tr>
+          <tr>
+            <td>F9</td>
+            <td><strong>没有视野裁剪</strong>：React Flow 未启用 <code>onlyRenderVisibleElements</code></td>
+            <td class="ref">page.tsx:862-919</td>
+            <td>所有节点常驻 DOM；节点里的 Markdown、图片、按钮全部真实挂载</td>
+          </tr>
+          <tr>
+            <td>F10</td>
+            <td><strong>切换画布时无请求身份/取消</strong></td>
+            <td class="ref">canvas-store.ts:1645-1663, 1665-1700</td>
+            <td>旧画布的保存或加载可能覆盖新画布的 <code>saveState</code> / 节点状态</td>
+          </tr>
+          <tr>
+            <td>F11</td>
+            <td><strong>AI 实际是非流式</strong>：<code>streamTask</code> 已实现但无人调用</td>
+            <td class="ref">api.ts:460-490；task-adapter.ts:44-59</td>
+            <td>用户等待整段 JSON；后端 SSE 端点闲置，TTFT 优势完全没用上</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="callout danger">
+        <span class="label">最高优先级</span>
+        F2 + F3 叠加时，一次节点编辑的渲染成本是 <strong>O(N × Markdown 解析)</strong>。这比网络和数据库问题更早出现：当画布超过几百个节点、正文较长时，输入和拖动会先变卡。
+      </div>
+    </section>
+
+    <section id="gd-be">
+      <h2><span class="num">10</span>GoDeeper 后端瓶颈</h2>
+      <table>
+        <thead><tr><th>#</th><th>问题</th><th>证据</th><th>后果</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>B1</td>
+            <td><strong>每个请求两次鉴权往返</strong>：新建 Supabase client + <code>auth.getUser</code> 网络调用 + 查 <code>users</code> 表</td>
+            <td class="ref">middleware/auth.ts:16-27</td>
+            <td>所有 API 的固定延迟；保存这类高频请求被放大</td>
+          </tr>
+          <tr>
+            <td>B2</td>
+            <td><strong>节点同步逐条 upsert，replace 时全删再插</strong></td>
+            <td class="ref">services/node.service.ts:13-40</td>
+            <td>N 次数据库往返；每 2 秒一次全表替换造成大量死元组与 WAL</td>
+          </tr>
+          <tr>
+            <td>B3</td>
+            <td><strong>同步前的重复校验查询</strong>：归属 + 跨画布冲突 + 套餐 + 计数 + 已存在 id</td>
+            <td class="ref">routes/node.ts:32-57；middleware/membership.ts:190-228</td>
+            <td>一次保存 5+ 次查询，且每次保存都重复</td>
+          </tr>
+          <tr>
+            <td>B4</td>
+            <td><strong>几乎没有索引</strong>：schema 只定义了 <code>node_links</code> 的唯一索引</td>
+            <td class="ref">db/schema.ts:31-40, 42-53</td>
+            <td><code>nodes(canvas_id,user_id)</code>、<code>canvases(user_id)</code>、<code>ai_usage(user_id,date)</code>、<code>task_runs(user_id)</code> 全表扫描</td>
+          </tr>
+          <tr>
+            <td>B5</td>
+            <td><strong>全文搜索用 <code>ilike '%q%'</code></strong> 且查 body</td>
+            <td class="ref">services/node.service.ts:47-73</td>
+            <td>无法走索引；数据量上来后搜索会拖慢整个库</td>
+          </tr>
+          <tr>
+            <td>B6</td>
+            <td><strong>画布 GET 返回整包 JSON，无 ETag、无压缩</strong></td>
+            <td class="ref">services/canvas.service.ts:16-21；app.ts:56-59</td>
+            <td>快照含图片时响应可达数 MB；每次进入画布全量下载</td>
+          </tr>
+          <tr>
+            <td>B7</td>
+            <td><strong>SSE 无取消、无错误事件、无失败率检查</strong></td>
+            <td class="ref">lib/stream.ts:4-10；services/ai.service.ts:236-246；routes/task.ts:125-172</td>
+            <td>浏览器关闭后上游可能继续生成；失败时客户端只看到流截断；<code>stream</code> 路由缺少 <code>run</code> 路由已有的失败率检查</td>
+          </tr>
+          <tr>
+            <td>B8</td>
+            <td><strong>AI 计量串行锁 + 多次往返</strong></td>
+            <td class="ref">middleware/membership.ts:251-267</td>
+            <td>每次 AI 调用都 advisory lock + count + insert + credits 更新；无索引时 count 越来越慢</td>
+          </tr>
+          <tr>
+            <td>B9</td>
+            <td><strong>双写不一致</strong>：snapshot 与 nodes 表都存 title/body；同步失败只 warn</td>
+            <td class="ref">adapters/canvas-adapter.ts:55-92</td>
+            <td>搜索/反链看到的正文可能与画布实际正文不一致</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="callout warn">
+        <span class="label">注意</span>
+        GoDeeper 的“非流式”其实只是<strong>前端没消费流</strong>：后端 <code>generateAiText</code> 内部已经通过 <code>root.llm.stream</code> 消费分片再拼接（<span class="ref">ai-harness/runtime.ts:56-79</span>）。把 SSE 接上是管线工作，不需要重写模型层。
+      </div>
+    </section>
+
+    <section id="borrow">
+      <h2><span class="num">11</span>借鉴清单：P0 / P1 / P2</h2>
+      <p class="footnote">排序依据：先解决“规模一上来就卡”的本地问题，再解决网络与数据库，最后做结构性重构。</p>
+
+      <h3><span class="pill p0">P0</span> 立即可做，低风险高收益</h3>
+      <table>
+        <thead><tr><th>动作</th><th>对应 Synapse 机制</th><th>GoDeeper 具体改法</th><th>预期收益</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>启用视野内渲染</strong></td>
+            <td>分区挂载（80/320 上限）</td>
+            <td>React Flow 加 <code>onlyRenderVisibleElements</code>；为节点提供预设 <code>width/height</code>，避免离屏测量缺失导致跳变；MiniMap 保留全量（它本来只画矩形）</td>
+            <td>DOM 与节点组件数量从 N 降到“可见数”；首屏与拖动显著变轻</td>
+          </tr>
+          <tr>
+            <td><strong>节点组件 memo + 去掉全量订阅</strong></td>
+            <td>只 patch 变化卡片</td>
+            <td><code>memo(TaskNode)</code> 等；删除 <code>useCanvasStore(s =&gt; s.nodes)</code>；<code>node-shell</code> 直接用 <code>data.locked</code>，不再 <code>find</code></td>
+            <td>单节点编辑只重渲染 1 个组件，而不是 N 个</td>
+          </tr>
+          <tr>
+            <td><strong>flowNodes 身份稳定</strong></td>
+            <td>revision / 数据变化检测</td>
+            <td>用 <code>Map&lt;id, flowNode&gt;</code> 缓存，只为变化的 node 重建对象；className 只对受影响节点重算；选择判断用 <code>Set</code></td>
+            <td>React Flow 内部 memo 生效；拖动时不再全量协调</td>
+          </tr>
+          <tr>
+            <td><strong>Markdown 渲染缓存</strong></td>
+            <td>Markdown LRU 4 MiB / 256 条</td>
+            <td><code>NodeMarkdown</code> 加 <code>useMemo</code>；折叠态只渲染预览；长正文展开后再解析；可加按内容哈希的 LRU</td>
+            <td>避免每次父组件渲染都重新 parse 全部 Markdown</td>
+          </tr>
+          <tr>
+            <td><strong>拖拽路径去 O(N²)</strong></td>
+            <td>RegionIndex 空间网格</td>
+            <td><code>resolveOverlaps</code> 改为网格邻域查询；只检查被拖节点附近的候选；迭代次数按需下调</td>
+            <td>1000 节点松手从数百 ms 降到个位数 ms</td>
+          </tr>
+          <tr>
+            <td><strong>撤销栈结构共享</strong></td>
+            <td>只保存变化量</td>
+            <td>利用节点对象不可变：历史项只存 <code>{nodes, edges}</code> 数组引用 + 被替换节点的引用，不做 <code>structuredClone</code></td>
+            <td>内存从 O(50×全量) 降到 O(变化量)</td>
+          </tr>
+          <tr>
+            <td><strong>保存改增量</strong></td>
+            <td>投影合并写 + delta</td>
+            <td>记录 dirty 节点/边/删除集；防抖 800ms 后只发 delta；后端改为单条多行 upsert（按 500 分块）；去掉 <code>replace=true</code> 的全删</td>
+            <td>保存体积与 DB 往返降一个数量级</td>
+          </tr>
+          <tr>
+            <td><strong>快照瘦身</strong></td>
+            <td>只存预览，正文外置</td>
+            <td>图片上传对象存储，节点只存 URL + 宽高；<code>timeline</code> 截断（如最近 200 条）；OCR 页数据移出快照</td>
+            <td>避免 5 MiB 上限触发 413；GET/PUT 体积可控</td>
+          </tr>
+          <tr>
+            <td><strong>数据库索引</strong></td>
+            <td>“先量后算”</td>
+            <td>加 <code>nodes(canvas_id,user_id)</code>、<code>canvases(user_id,deleted_at,updated_at)</code>、<code>ai_usage(user_id,date,status)</code>、<code>task_runs(user_id,created_at)</code>、<code>comments(canvas_id,created_at)</code></td>
+            <td>同步校验、计数、用量统计从全表扫描变索引扫描</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3><span class="pill p1">P1</span> 结构性优化</h3>
+      <table>
+        <thead><tr><th>动作</th><th>对应 Synapse 机制</th><th>GoDeeper 具体改法</th><th>预期收益</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>画布加载分层</strong></td>
+            <td>布局 / 预览 / 正文分离</td>
+            <td>拆 <code>GET /canvas/:id</code>：默认只回布局 + 标题 + 短预览；<code>GET /canvas/:id/nodes?ids=...</code> 按需取正文（限条数/字节，带 cursor）</td>
+            <td>大画布首屏从“下载全部正文”变为“下载骨架”</td>
+          </tr>
+          <tr>
+            <td><strong>双端 LRU + 请求生命周期</strong></td>
+            <td>browser-cache.js 全套</td>
+            <td>正文缓存（16 MiB/512）、请求去重（共享 Promise）、离开视野/切换画布 abort、失败每次访问只重试一次、revision 校验</td>
+            <td>内存可控；不再出现旧响应覆盖新画布</td>
+          </tr>
+          <tr>
+            <td><strong>SSE 真正接上</strong></td>
+            <td>流式合帧 + live card patch</td>
+            <td>task 节点消费 <code>/task/:id/stream</code>；rAF 合帧更新单个节点；手势期间暂停；流结束做一次完整对账</td>
+            <td>TTFT 从“整段完成”变为“首 token”；用户感知显著变快</td>
+          </tr>
+          <tr>
+            <td><strong>取消与退款闭环</strong></td>
+            <td>abort + 请求身份</td>
+            <td>Hono <code>stream.onAbort</code> → abort 上游 signal → <code>releaseAiUsage</code>；客户端 <code>AbortController</code> 透传</td>
+            <td>避免为已离开的用户继续付费生成</td>
+          </tr>
+          <tr>
+            <td><strong>鉴权与套餐缓存</strong></td>
+            <td>共享 Promise / 去重</td>
+            <td>复用 Supabase client；user 行短 TTL（30–60s）内存缓存；<code>plans</code> 按 membership 缓存并在后台更新</td>
+            <td>每个 API 省 1–2 次往返</td>
+          </tr>
+          <tr>
+            <td><strong>压缩与条件请求</strong></td>
+            <td>按需加载 + 缓存</td>
+            <td>加 <code>hono/compress</code>；<code>GET /canvas/:id</code> 基于 <code>updatedAt</code> 返回 ETag，支持 304</td>
+            <td>JSON 响应体积降 60–85%；重复进入画布走 304</td>
+          </tr>
+          <tr>
+            <td><strong>搜索可索引化</strong></td>
+            <td>预算化查询</td>
+            <td><code>pg_trgm</code> GIN（title/body）或 <code>tsvector</code>；搜索只回命中片段，不回整段 body</td>
+            <td>搜索从全表扫描变为索引扫描</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3><span class="pill p2">P2</span> 完成 P0/P1 后再考虑</h3>
+      <ul>
+        <li><strong>单一事实源重构</strong>：布局与正文分离，避免 snapshot 与 nodes 双写；或明确 nodes 为内容真值、snapshot 只存布局。</li>
+        <li><strong>版本号与乐观并发</strong>：<code>canvas.revision</code> + 条件更新，支持多标签页/多端；冲突时给用户合并提示而不是静默覆盖。</li>
+        <li><strong>空间索引服务化</strong>：框选、小地图聚合、碰撞、邻域预取共用一套索引（对应 Synapse 的 RegionIndex）。</li>
+        <li><strong>性能门禁</strong>：CI 里跑 500/1000 节点夹具，记录 commit 数、DOM 数、保存体积、查询次数，超预算即失败。</li>
+      </ul>
+    </section>
+
+    <section id="avoid">
+      <h2><span class="num">12</span>哪些不该照搬</h2>
+      <div class="grid2">
+        <div class="card">
+          <h4>不要自研 DOM diff</h4>
+          <p>Synapse 用原生 DOM，必须自己实现 morph。GoDeeper 用 React Flow，正确做法是<strong>让对象身份稳定 + memo</strong>，而不是再写一层 keyed patcher。</p>
+        </div>
+        <div class="card">
+          <h4>不要退回单文件存储</h4>
+          <p><code>workspaces.json</code> 明确不是多写者数据库。GoDeeper 应该用 Postgres 事务与条件更新实现“合并写、原子性、失败重试”。</p>
+        </div>
+        <div class="card">
+          <h4>不要依赖“宿主日志”作为真值</h4>
+          <p>Synapse 可以把正文留在 DSH 日志，因为宿主拥有它。GoDeeper 没有宿主，正文必须自己持久化；能借鉴的是<strong>分层加载</strong>，不是“只存预览”。</p>
+        </div>
+        <div class="card">
+          <h4>不要直接套用数字</h4>
+          <p>280 字预览、80/320 张、16 MiB / 512 条都是按 Synapse 的卡片形态标定的。GoDeeper 的节点正文更长、含图片，需要重新标定并写进配置。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="decisions">
+      <h2><span class="num">13</span>决策记录（结论 + 候选 + 复盘触发点）</h2>
+      <p class="footnote">按项目约定记录候选方案，便于后续复盘。以下为“建议结论”，落地前仍需你确认。</p>
+      <table class="decision-table">
+        <thead><tr><th>决策</th><th>候选方案</th><th>建议结论</th><th>理由 / 复盘触发点</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>D1 画布渲染策略</td>
+            <td>A 保持全量 DOM<br />B 启用 <code>onlyRenderVisibleElements</code><br />C 自研网格分区挂载</td>
+            <td><strong>B 起步，C 作为后续增强</strong></td>
+            <td>B 成本最低、官方支持；若出现“离屏节点仍需参与布局/连线计算”的场景，再补空间索引做预取与降级。</td>
+          </tr>
+          <tr>
+            <td>D2 画布加载模型</td>
+            <td>A 全量 snapshot<br />B 布局 + 预览 + 正文按需<br />C 全增量同步</td>
+            <td><strong>B 为终态，先拆 GET，再做 C</strong></td>
+            <td>B 直接解决首屏体积；C 依赖 dirty 追踪，改动面更大，放在保存路径稳定之后。</td>
+          </tr>
+          <tr>
+            <td>D3 保存策略</td>
+            <td>A 2s 全量快照<br />B delta + 周期 checkpoint<br />C CRDT</td>
+            <td><strong>B</strong></td>
+            <td>delta 解决写放大；checkpoint 保留恢复能力；CRDT 对当前单人画布过度设计，多端协作时再评估。</td>
+          </tr>
+          <tr>
+            <td>D4 图片存储</td>
+            <td>A base64 入快照<br />B 对象存储 URL<br />C 本地 IndexedDB + 后台上传</td>
+            <td><strong>B</strong></td>
+            <td>B 根治 5 MiB 上限与重复上传；C 可作为弱网体验优化，但不能替代 B。</td>
+          </tr>
+          <tr>
+            <td>D5 AI 输出</td>
+            <td>A 非流式<br />B SSE 流式 + rAF 合帧<br />C 流式 + 结构化增量</td>
+            <td><strong>B</strong></td>
+            <td>后端已具备流式能力；B 是管线工作。C 取决于输出契约是否稳定，可在 B 之后迭代。</td>
+          </tr>
+          <tr>
+            <td>D6 缓存层</td>
+            <td>A 无缓存<br />B 浏览器 LRU + 进程内 LRU<br />C Redis</td>
+            <td><strong>B 起步</strong></td>
+            <td>单实例/小团队足够；当出现多实例、鉴权缓存不一致或跨实例热度时再上 C。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="roadmap">
+      <h2><span class="num">14</span>实施阶段与验收标准</h2>
+      <div class="route">
+        <div class="stage">阶段 1</div>
+        <div class="body">
+          <h4>渲染与交互（收益最快）</h4>
+          <ul>
+            <li>React Flow 可见性渲染 + 节点 memo + 去掉全量订阅 + flowNodes 身份稳定。</li>
+            <li>Markdown 缓存与“展开才解析全文”。</li>
+            <li>碰撞检测网格化；撤销栈结构共享。</li>
+          </ul>
+          <p><strong>验收：</strong>500 节点夹具下，拖动/缩放期间无 &gt; 50ms 长任务；单节点编辑的 React commit 只涉及该节点及其容器；DOM 节点数随视口而非总数增长。</p>
+        </div>
+
+        <div class="stage">阶段 2</div>
+        <div class="body">
+          <h4>保存与加载</h4>
+          <ul>
+            <li>dirty 追踪 + delta 保存 + 批量 upsert；移除 <code>replace=true</code> 的全删路径。</li>
+            <li>图片外置；<code>timeline</code> 截断；快照只留布局与轻量字段。</li>
+            <li>GET 拆分：骨架 + 正文按需；加压缩与 ETag。</li>
+          </ul>
+          <p><strong>验收：</strong>一次拖动保存的请求体 &lt; 10 KiB（不含图片）；保存期间数据库查询次数固定（不随 N 增长）；重复进入画布命中 304。</p>
+        </div>
+
+        <div class="stage">阶段 3</div>
+        <div class="body">
+          <h4>AI 与请求生命周期</h4>
+          <ul>
+            <li>SSE 接入 + rAF 合帧补丁；手势期间暂停刷新。</li>
+            <li>abort 透传上游 + 退款；错误以事件形式下发。</li>
+            <li>请求身份校验：切换画布/节点时取消旧请求。</li>
+          </ul>
+          <p><strong>验收：</strong>首 token 时间可见；离开页面后 1s 内上游请求被取消且额度退回；慢网络下不出现旧结果覆盖新节点。</p>
+        </div>
+
+        <div class="stage">阶段 4</div>
+        <div class="body">
+          <h4>数据库与结构治理</h4>
+          <ul>
+            <li>索引 + EXPLAIN 验证；搜索改 trigram/tsvector。</li>
+            <li>鉴权与套餐短 TTL 缓存。</li>
+            <li>单一事实源与 revision 条件更新（按复盘结论推进）。</li>
+          </ul>
+          <p><strong>验收：</strong>核心查询全部走索引；p95 保存延迟不随节点数线性增长；多端同时编辑不再静默覆盖。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="metrics">
+      <h2><span class="num">15</span>度量基线（先测再改）</h2>
+      <table>
+        <thead><tr><th>层面</th><th>指标</th><th>采集方式</th><th>目标方向</th></tr></thead>
+        <tbody>
+          <tr><td>渲染</td><td>React commit 次数 / 单次耗时；长任务数量</td><td>React Profiler + Chrome Performance</td><td>单节点编辑只 1–2 个组件 commit；无 &gt; 50ms 长任务</td></tr>
+          <tr><td>渲染</td><td>DOM 节点数；JS 堆大小</td><td>Performance Monitor / Memory 面板</td><td>DOM 随可见卡片增长；堆不随历史操作单调增长</td></tr>
+          <tr><td>交互</td><td>INP / 拖动帧率</td><td>Web Vitals + 手动夹具</td><td>拖动 p95 帧 &lt; 16ms</td></tr>
+          <tr><td>网络</td><td>保存请求体大小与频率；GET 响应大小、304 命中率</td><td>DevTools Network / 服务端日志</td><td>保存体 &lt; 10 KiB；GET 压缩后显著下降</td></tr>
+          <tr><td>数据库</td><td>每请求查询数；EXPLAIN 扫描行数；写入行数</td><td>Drizzle 日志 / <code>pg_stat_statements</code></td><td>查询数固定；无 Seq Scan</td></tr>
+          <tr><td>AI</td><td>TTFT；取消后退款成功率</td><td>前端埋点 + <code>ai_usage</code> 对账</td><td>TTFT 可见；取消 100% 退款</td></tr>
+        </tbody>
+      </table>
+      <p class="footnote">建议夹具：500 与 1000 节点各一份，正文平均 2 KB，含 5 张 1280px 图片，边数约为节点数的 1.2 倍。先记录基线，再按阶段复测。</p>
+    </section>
+
+    <section id="evidence">
+      <h2><span class="num">16</span>证据索引</h2>
+      <h3>dsh-synapse（克隆于临时目录，引用为仓库内相对路径）</h3>
+      <ul class="footnote">
+        <li><code>app.js</code>：99-105（限额常量）、891-926（连接线缓存）、1903-1932（图缓存与 revision）、1953-2065（区域规划与挂载）、2067-2099（连接线刷新）、2579-2699（morph）、2866-2972（缩放）、3640-3673（流式合帧）</li>
+        <li><code>browser-cache.js</code>：4-8（预算）、14-71（RegionIndex）、73-108（ByteLru）、143-283（BodyLoader）</li>
+        <li><code>index.js</code>：37-40（防抖常量）、443-450（markDirty）、454-570（原子写与锁）、654-697（投影字段）、1132-1146（事件批处理与路由）</li>
+        <li><code>session-bodies.js</code>：8-17（分级预算）、28-75（字节裁剪）、149-212（分页响应）、215-264（zstd 帧解析）、395-484（按需读取）</li>
+        <li><code>docs/architecture.md</code>：54-93（画布元数据、投影、预算、浏览器缓存语义）</li>
+      </ul>
+      <h3>GoDeeper（仓库绝对路径）</h3>
+      <ul class="footnote">
+        <li>前端：<a href="../frontend/src/app/page.tsx#L119-L154">page.tsx:119-154</a>、<a href="../frontend/src/app/page.tsx#L252-L279">252-279</a>、<a href="../frontend/src/app/page.tsx#L742-L774">742-774</a>、<a href="../frontend/src/app/page.tsx#L862-L919">862-919</a>；<a href="../frontend/src/lib/canvas-store.ts#L516-L593">canvas-store.ts:516-593</a>、<a href="../frontend/src/lib/canvas-store.ts#L1161-L1224">1161-1224</a>、<a href="../frontend/src/lib/canvas-store.ts#L1645-L1664">1645-1664</a>、<a href="../frontend/src/lib/canvas-store.ts#L259-L322">259-322</a>、<a href="../frontend/src/lib/canvas-store.ts#L399-L401">399-401</a>；<a href="../frontend/src/components/nodes/node-markdown.tsx#L119-L143">node-markdown.tsx:119-143</a>；<a href="../frontend/src/components/nodes/task-node.tsx#L26-L26">task-node.tsx:26</a>；<a href="../frontend/src/components/nodes/node-shell.tsx#L50-L50">node-shell.tsx:50</a>；<a href="../frontend/src/lib/image-import.ts#L47-L79">image-import.ts:47-79</a>；<a href="../frontend/src/lib/api.ts#L460-L490">api.ts:460-490</a></li>
+        <li>后端：<a href="../backend/src/middleware/auth.ts#L16-L27">auth.ts:16-27</a>；<a href="../backend/src/services/node.service.ts#L6-L73">node.service.ts:6-73</a>；<a href="../backend/src/routes/node.ts#L28-L58">node.ts:28-58</a>；<a href="../backend/src/services/canvas.service.ts#L16-L40">canvas.service.ts:16-40</a>；<a href="../backend/src/db/schema.ts#L31-L40">schema.ts:31-40</a>；<a href="../backend/src/lib/stream.ts#L4-L10">stream.ts:4-10</a>；<a href="../backend/src/routes/task.ts#L125-L172">task.ts:125-172</a>；<a href="../backend/src/middleware/membership.ts#L251-L267">membership.ts:251-267</a>；<a href="../backend/src/app.ts#L56-L59">app.ts:56-59</a></li>
+      </ul>
+      <hr />
+      <p class="footnote">本报告基于源码通读与调用路径分析，未做运行时压测；所有“预期收益”需用第 15 节的夹具实测确认。Synapse 数字为其自述预算，落地到 GoDeeper 时需重新标定。</p>
+    </section>
+  </main>
+</div>
+<script>
+  // 轻量目录高亮，不依赖外部库
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('nav.toc a'));
+    var sections = links.map(function (a) {
+      var id = a.getAttribute('href').slice(1);
+      return { link: a, el: document.getElementById(id) };
+    }).filter(function (item) { return item.el; });
+    function onScroll() {
+      var y = window.scrollY + 120;
+      var current = sections[0];
+      sections.forEach(function (item) {
+        if (item.el.offsetTop <= y) current = item;
+      });
+      links.forEach(function (a) { a.classList.toggle('active', a === current.link); });
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  })();
+</script>
+</body>
+</html>

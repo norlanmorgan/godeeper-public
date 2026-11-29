@@ -1,0 +1,11 @@
+{
+  "suite": "payload",
+  "label": "0.3.0-after",
+  "recordedAt": "2026-11-29T16:34:19.388Z",
+  "nodes": 500,
+  "fullBytes": 2108433,
+  "layoutBytes": 1103138,
+  "layoutWithUrlsBytes": 103223,
+  "oneBodyBytes": 2058,
+  "deltaTargetBytes": 2168
+}

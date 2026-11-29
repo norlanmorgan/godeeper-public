@@ -1,0 +1,41 @@
+{
+  "label": "0.2.1-baseline",
+  "commit": "5ab9295",
+  "recordedAt": "2026-11-29T16:05:00.000Z",
+  "frontend": {
+    "command": "npx vitest run --reporter=dot",
+    "files": 41,
+    "tests": 281,
+    "passed": 281,
+    "failed": 0,
+    "durationMs": 117120,
+    "typecheck": "pass"
+  },
+  "backend": {
+    "unitContract": {
+      "command": "npx vitest run tests/unit tests/contract --exclude **/prompt-resolver.test.ts",
+      "files": 17,
+      "tests": 102,
+      "passed": 102,
+      "failed": 0,
+      "durationMs": 25430,
+      "typecheck": "pass"
+    },
+    "integration": {
+      "command": "npx vitest run tests/integration",
+      "files": 18,
+      "skippedFiles": 1,
+      "tests": 71,
+      "passed": 71,
+      "skipped": 4,
+      "failed": 0,
+      "durationMs": 47410,
+      "database": "local Supabase on 127.0.0.1:50061"
+    }
+  },
+  "notes": [
+    "Baseline recorded before optimization; flow-nodes builder was extracted as a no-behavior-change test seam.",
+    "resolveOverlaps was exported for benchmarking without changing behavior.",
+    "Performance numbers are in the sibling suite JSON files and the merged 0.2.1-baseline.json."
+  ]
+}
