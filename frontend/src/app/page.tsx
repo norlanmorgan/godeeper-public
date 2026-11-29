@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useMemo, useCallback, useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from "react";
 import {
   Background,
@@ -26,6 +27,7 @@ import { NoteNode } from "@/components/nodes/note-node";
 import { ImageNode } from "@/components/nodes/image-node";
 import { GroupFrameNode } from "@/components/canvas/group-frame-node";
 import { buildGroupFrames } from "@/lib/canvas-groups";
+import { buildFlowNodes } from "@/lib/flow-nodes";
 import { Icons } from "@/components/icons";
 import { useCanvasStore } from "@/lib/canvas-store";
 import { toCanvasStateSnapshot } from "@/lib/canvas-store";
@@ -50,18 +52,18 @@ import { useT, t as i18nT } from "@/lib/i18n";
 import { SHORTCUT_ACTIONS, SHORTCUT_LABELS, getShortcuts, subscribeShortcuts } from "@/lib/shortcut-settings";
 import { computeDragPosition } from "@/lib/floating-drag";
 import { miniMapNodeColor, nodeKindColor } from "@/lib/node-colors";
-import { isImageFile, readImageFile } from "@/lib/image-import";
+import { isImageFile, persistImageUrl, readImageFile } from "@/lib/image-import";
 
 const nodeTypes = {
-  linkNode: LinkNode,
-  taskNode: TaskNode,
-  textNode: TextNode,
-  resultNode: ResultNode,
-  freeNode: FreeNode,
-  inspireNode: InspireNode,
-  noteNode: NoteNode,
-  imageNode: ImageNode,
-  groupFrame: GroupFrameNode,
+  linkNode: memo(LinkNode),
+  taskNode: memo(TaskNode),
+  textNode: memo(TextNode),
+  resultNode: memo(ResultNode),
+  freeNode: memo(FreeNode),
+  inspireNode: memo(InspireNode),
+  noteNode: memo(NoteNode),
+  imageNode: memo(ImageNode),
+  groupFrame: memo(GroupFrameNode),
 };
 
 function hasFilePayload(event: { dataTransfer: DataTransfer }) {
@@ -116,18 +118,53 @@ function WorkspacePage() {
     }
   }, []);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const pageState = useCanvasStore(
+    useShallow((state) => ({
+      nodes: state.nodes,
+      edges: state.edges,
+      groups: state.groups,
+      search: state.search,
+      gridVisible: state.gridVisible,
+      panelCollapsed: state.panelCollapsed,
+      isLayoutAnimating: state.isLayoutAnimating,
+      selectedNodeIds: state.selectedNodeIds,
+      focusNodeId: state.focusNodeId,
+      focusMode: state.focusMode,
+      focusPath: state.focusPath,
+      drillDownActive: state.drillDownActive,
+      socraticActive: state.socraticActive,
+      socraticNodes: state.socraticNodes,
+      mentionPicking: state.mentionPicking,
+      selectedNodeId: state.selectedNodeId,
+      profileOpen: state.profileOpen,
+      exportOpen: state.exportOpen,
+    })),
+  );
   const {
     nodes,
     edges,
     groups,
-    createGroupFromSelection,
-    ungroupSelected,
     search,
     gridVisible,
     panelCollapsed,
     isLayoutAnimating,
     selectedNodeIds,
     focusNodeId,
+    focusMode,
+    focusPath,
+    drillDownActive,
+    socraticActive,
+    socraticNodes,
+    mentionPicking,
+    selectedNodeId,
+    profileOpen,
+    exportOpen,
+  } = pageState;
+
+  // Actions 在 Zustand 中始终稳定，用 getState 读取即可，避免为每个 action 建立订阅。
+  const {
+    createGroupFromSelection,
+    ungroupSelected,
     onNodesChange,
     onEdgesChange,
     onConnect,
@@ -137,29 +174,18 @@ function WorkspacePage() {
     addConnectedNode,
     createAiQuestionFromTask,
     createInspireActionCard,
-    selectedNodeId,
     setSearch,
-    focusMode,
-    focusPath,
     enterFocusMode,
     drillDown,
     exitDrillDown,
-    drillDownActive,
-    socraticActive,
-    socraticNodes,
     startSocratic,
     resumeSocratic,
-    mentionPicking,
     selectNode,
-  } = useCanvasStore();
-
-  const importUrl = useCanvasStore((s) => s.importUrl);
-  const importDocumentAt = useCanvasStore((s) => s.importDocumentAt);
-  const importTextAt = useCanvasStore((s) => s.importTextAt);
-  const restoreCanvas = useCanvasStore((s) => s.restoreCanvas);
-  const profileOpen = useCanvasStore((s) => s.profileOpen);
-  const exportOpen = useCanvasStore((s) => s.exportOpen);
-  const canvasNodes = useCanvasStore((s) => s.nodes);
+    importUrl,
+    importDocumentAt,
+    importTextAt,
+    restoreCanvas,
+  } = useCanvasStore.getState();
 
   const reactFlow = useReactFlow();
   const nodesInitialized = useNodesInitialized();
@@ -192,6 +218,18 @@ function WorkspacePage() {
     didInitialFit.current = true;
     reactFlow.fitView({ padding: 0.12, maxZoom: 1 });
   }, [nodesInitialized, reactFlow]);
+
+  // onlyRenderVisibleElements 下，离屏节点不会被测量，useNodesInitialized 可能永远为 false。
+  // 加一个短超时兜底，保证首屏仍能完成一次适配。
+  useEffect(() => {
+    if (didInitialFit.current || nodes.length === 0) return;
+    const timer = window.setTimeout(() => {
+      if (didInitialFit.current) return;
+      didInitialFit.current = true;
+      reactFlow.fitView({ padding: 0.12, maxZoom: 1 });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [nodes.length, reactFlow]);
 
   // 自动布局只改坐标，如果不重新 fitView，节点会被排到视野外，用户以为卡片消失了。
   const layoutVersion = useCanvasStore((state) => state.layoutVersion);
@@ -252,6 +290,8 @@ function WorkspacePage() {
   // Auto-save canvas with debounce
   useEffect(() => {
     const state = useCanvasStore.getState();
+    // 流式 token 会高频更新节点；等任务结束后再进入自动保存，避免每 80ms 触发一次保存。
+    if (state.saveState === "Streaming") return;
     state.setSaveState?.("Unsaved");
     const timer = setTimeout(() => {
       const s = useCanvasStore.getState();
@@ -398,8 +438,9 @@ function WorkspacePage() {
         void (async () => {
           try {
             const image = await readImageFile(file);
+            const imageUrl = await persistImageUrl(image.dataUrl);
             useCanvasStore.getState().addImageNodeAt(
-              { imageUrl: image.dataUrl, title: file.name, naturalWidth: image.width, naturalHeight: image.height },
+              { imageUrl, title: file.name, naturalWidth: image.width, naturalHeight: image.height },
               point.x,
               point.y + index * 40,
             );
@@ -662,8 +703,9 @@ function WorkspacePage() {
       void (async () => {
         try {
           const image = await readImageFile(file);
+          const imageUrl = await persistImageUrl(image.dataUrl);
           useCanvasStore.getState().addImageNodeAt(
-            { imageUrl: image.dataUrl, title: file.name, naturalWidth: image.width, naturalHeight: image.height },
+            { imageUrl, title: file.name, naturalWidth: image.width, naturalHeight: image.height },
             point.x,
             point.y + index * 40,
           );
@@ -739,39 +781,31 @@ function WorkspacePage() {
 
   const groupFrames = useMemo(() => buildGroupFrames(groups, nodes), [groups, nodes]);
 
-  const flowNodes = useMemo(() => {
-    if (socraticActive) {
-      return socraticNodes.map((node) => ({
-        ...node,
-        className: `${node.className ?? ""} socratic-session-node`.trim(),
-        selected: false,
-      }));
-    }
-    return [
-      ...groupFrames,
-      ...nodes.map((node) => {
-        const isFiltered = filteredNodeIds && !filteredNodeIds.has(node.id);
-        const isMultiSelected = selectedNodeIds.length > 1 && selectedNodeIds.includes(node.id);
-        const isFocused = focusNodeId === node.id;
-        const isFocusDimmed = focusMode && !focusPath.has(node.id);
-        let className = node.className ?? "";
-        if (isFiltered || isFocusDimmed) className = `${className} flow-node-dimmed`.trim();
-        if (isMultiSelected) className = `${className} flow-node-multi-selected`.trim();
-        if (isFocused) className = `${className} flow-node-focused`.trim();
-        return { ...node, className, selected: selectedNodeIds.includes(node.id) };
+  const flowNodes = useMemo(
+    () =>
+      buildFlowNodes({
+        nodes,
+        groupFrames,
+        socraticActive,
+        socraticNodes,
+        filteredNodeIds,
+        selectedNodeIds,
+        focusNodeId,
+        focusMode,
+        focusPath,
       }),
-    ];
-  }, [
-    groupFrames,
-    filteredNodeIds,
-    nodes,
-    selectedNodeIds,
-    focusNodeId,
-    focusMode,
-    focusPath,
-    socraticActive,
-    socraticNodes,
-  ]);
+    [
+      groupFrames,
+      filteredNodeIds,
+      nodes,
+      selectedNodeIds,
+      focusNodeId,
+      focusMode,
+      focusPath,
+      socraticActive,
+      socraticNodes,
+    ],
+  );
 
   // 记录“选中文字来自哪张卡片”，供拖到右侧栏时创建概念使用。
   useEffect(() => {
@@ -911,6 +945,7 @@ function WorkspacePage() {
               setPaneContextMenu({ x: event.clientX, y: event.clientY });
             }}
             fitView
+            onlyRenderVisibleElements
             defaultViewport={{ x: 0, y: 0, zoom: 0.72 }}
             minZoom={0.2}
             maxZoom={1.4}
@@ -1108,7 +1143,7 @@ function WorkspacePage() {
           )}
           {contextMenu && (() => {
             const ids = Array.from(new Set([...selectedNodeIds, contextMenu.nodeId]));
-            const resultIds = ids.filter((id) => canvasNodes.find((node) => node.id === id)?.data.kind === "result");
+            const resultIds = ids.filter((id) => nodes.find((node) => node.id === id)?.data.kind === "result");
             if (resultIds.length < 2) return null;
             return (
               <button className="context-menu-item" onClick={() => {

@@ -47,7 +47,7 @@ export function ContentNode({ id, data, selected, label }: ContentNodeProps) {
   };
 
   return (
-    <NodeShell id={id} kind={data.kind} selected={selected} onDoubleClick={edit.handleDoubleClick}>
+    <NodeShell id={id} kind={data.kind} selected={selected} locked={data.locked} onDoubleClick={edit.handleDoubleClick}>
       <div className="node-inner">
         <span className="node-chip">{label}</span>
         <NodeEditContainer

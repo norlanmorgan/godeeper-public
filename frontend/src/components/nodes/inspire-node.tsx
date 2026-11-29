@@ -16,7 +16,7 @@ export function InspireNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>)
   const reason = data.inspireReason?.trim() || data.body?.trim() || "";
 
   return (
-    <NodeShell id={id} kind="inspire" selected={selected}>
+    <NodeShell id={id} kind="inspire" selected={selected} locked={data.locked}>
       <div className="inspire-node-content">
         {isLoading ? (
           <div className="inspire-loading">

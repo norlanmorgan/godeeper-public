@@ -191,7 +191,7 @@ export async function checkNodeLimit(
   canvasId: string,
   userId: string,
   membership: string,
-  incoming?: { upsertIds: string[]; replace: boolean },
+  incoming?: { upsertIds: string[]; replace: boolean; existingIds?: ReadonlySet<string> },
 ) {
   const limit = await getEffectiveLimits(membership);
   if (limit.nodesPerCanvas === Infinity) return;
@@ -207,14 +207,15 @@ export async function checkNodeLimit(
     if (incoming.replace) {
       projected = ids.length;
     } else if (ids.length > 0) {
-      const existing = await db.select({ id: nodes.id })
-        .from(nodes)
-        .where(and(
-          eq(nodes.canvasId, canvasId),
-          eq(nodes.userId, userId),
-          inArray(nodes.id, ids),
-        ));
-      const existingIds = new Set(existing.map((row) => row.id));
+      const existingIds = incoming.existingIds ?? new Set(
+        (await db.select({ id: nodes.id })
+          .from(nodes)
+          .where(and(
+            eq(nodes.canvasId, canvasId),
+            eq(nodes.userId, userId),
+            inArray(nodes.id, ids),
+          ))).map((row) => row.id),
+      );
       projected = current + ids.filter((id) => !existingIds.has(id)).length;
     }
   }

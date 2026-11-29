@@ -234,7 +234,12 @@ export async function runTask(
 }
 
 export async function streamTaskRaw(
-  userId: string, prompt: string, context: string[], modelName?: string, taskType?: string,
+  userId: string,
+  prompt: string,
+  context: string[],
+  modelName?: string,
+  taskType?: string,
+  signal?: AbortSignal,
 ): Promise<AsyncIterable<string>> {
   const { credential, modelName: configuredModel } = await getCredential(userId);
   const systemPrompt = await getTaskSystemPrompt(taskType);
@@ -242,6 +247,7 @@ export async function streamTaskRaw(
     model: modelName || configuredModel,
     system: systemPrompt,
     prompt: `${prompt}${context.length > 0 ? await resolvePrompt("task:context-stream", { context: context.join("\n") }) : ""}`,
+    ...(signal ? { signal } : {}),
   });
 }
 

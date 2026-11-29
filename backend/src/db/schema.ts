@@ -1,4 +1,5 @@
-import { pgTable, uuid, text, boolean, integer, timestamp, jsonb, numeric, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { pgTable, uuid, text, boolean, integer, timestamp, jsonb, numeric, uniqueIndex, index } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -23,10 +24,13 @@ export const canvases = pgTable("canvases", {
   nodeCount: integer("node_count").default(0),
   isPublic: boolean("is_public").default(false),
   allowPublicComments: boolean("allow_public_comments").notNull().default(true),
+  snapshotVersion: integer("snapshot_version").notNull().default(0),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  userDeletedIdx: index("canvases_user_deleted_idx").on(table.userId, table.deletedAt, table.updatedAt),
+}));
 
 export const nodes = pgTable("nodes", {
   id: text("id").primaryKey(),
@@ -37,7 +41,12 @@ export const nodes = pgTable("nodes", {
   body: text("body").default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  canvasUserIdx: index("nodes_canvas_user_idx").on(table.canvasId, table.userId),
+  userIdx: index("nodes_user_idx").on(table.userId),
+  titleTrgmIdx: index("nodes_title_trgm_idx").using("gin", sql`${table.title} gin_trgm_ops`),
+  bodyTrgmIdx: index("nodes_body_trgm_idx").using("gin", sql`${table.body} gin_trgm_ops`),
+}));
 
 export const nodeLinks = pgTable("node_links", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -70,7 +79,9 @@ export const comments = pgTable("comments", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   content: text("content").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  canvasCreatedIdx: index("comments_canvas_created_idx").on(table.canvasId, table.createdAt),
+}));
 
 export const aiUsage = pgTable("ai_usage", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -83,7 +94,9 @@ export const aiUsage = pgTable("ai_usage", {
   outputTokens: integer("output_tokens").default(0),
   costUsd: numeric("cost_usd", { precision: 10, scale: 6 }).default("0"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  userDateIdx: index("ai_usage_user_date_idx").on(table.userId, table.date, table.status),
+}));
 
 export const taskRuns = pgTable("task_runs", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -97,7 +110,9 @@ export const taskRuns = pgTable("task_runs", {
   status: text("status").notNull().default("running"),
   errorMsg: text("error_msg"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  userCreatedIdx: index("task_runs_user_created_idx").on(table.userId, table.createdAt),
+}));
 
 export const modelConfigs = pgTable("model_configs", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -159,7 +174,9 @@ export const creditTransactions = pgTable("credit_transactions", {
   amount: integer("amount").notNull(),
   reason: text("reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  userCreatedIdx: index("credit_tx_user_created_idx").on(table.userId, table.createdAt),
+}));
 
 export const riskEvents = pgTable("risk_events", {
   id: uuid("id").primaryKey().defaultRandom(),

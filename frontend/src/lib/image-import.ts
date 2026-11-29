@@ -1,3 +1,6 @@
+import { api } from "@/lib/api";
+import { isAuthenticated } from "@/lib/auth";
+
 const IMAGE_MIME = /^image\/(png|jpeg|jpg|webp|gif|avif)$/i;
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif)$/i;
 
@@ -42,6 +45,22 @@ export interface ImportedImage {
   dataUrl: string;
   width: number;
   height: number;
+}
+
+/**
+ * 画布图片只保存对象存储 URL；上传失败或未登录时回退为 data URL，
+ * 保证离线/本地模式仍能添加图片。
+ */
+export const STORAGE_REF_PREFIX = "gdstorage://";
+
+export async function persistImageUrl(dataUrl: string): Promise<string> {
+  if (!isAuthenticated()) return dataUrl;
+  try {
+    const path = await api.uploadImage(dataUrl);
+    return `${STORAGE_REF_PREFIX}${path}`;
+  } catch {
+    return dataUrl;
+  }
 }
 
 /** 读取图片并压缩到最长边 1280px，避免画布快照被原图撑爆 */

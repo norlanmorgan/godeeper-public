@@ -4,18 +4,20 @@ import type { NodeProps } from "@xyflow/react";
 import { ImageOff } from "lucide-react";
 import { NodeShell } from "./node-shell";
 import { useT } from "@/lib/i18n";
+import { useResolvedImageUrl } from "@/lib/image-url-cache";
 import type { GoDeeperFlowNode } from "@/lib/types";
 
 export function ImageNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   const t = useT();
+  const imageUrl = useResolvedImageUrl(data.thumbnailUrl);
   return (
-    <NodeShell id={id} kind="image" selected={selected}>
+    <NodeShell id={id} kind="image" selected={selected} locked={data.locked}>
       <div className="node-inner image-node-inner">
         <div className="image-node-frame">
-          {data.thumbnailUrl ? (
+          {imageUrl ? (
             <img
               className="image-node-img"
-              src={data.thumbnailUrl}
+              src={imageUrl}
               alt={data.title || t("imageNodeKind")}
               draggable={false}
             />

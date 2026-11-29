@@ -1,7 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { memo, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import { getCachedMarkdown, setCachedMarkdown } from "@/lib/markdown-cache";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import { useCanvasStore } from "@/lib/canvas-store";
@@ -116,12 +118,37 @@ interface NodeMarkdownProps {
   inline?: boolean;
 }
 
-export function NodeMarkdown({ content, className = "", searchQuery = "", inline = false }: NodeMarkdownProps) {
+export const NodeMarkdown = memo(function NodeMarkdown({
+  content,
+  className = "",
+  searchQuery = "",
+  inline = false,
+}: NodeMarkdownProps) {
   const text = content ?? "";
+  const searching = searchQuery.trim().length > 0;
+
+  const rendered = useMemo(() => {
+    if (!text || searching) return null;
+    const key = `${inline ? "i" : "b"}:${text}`;
+    const cached = getCachedMarkdown(key);
+    if (cached) return cached;
+    const node = (
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        urlTransform={nodeUrlTransform}
+        components={inline ? INLINE_COMPONENTS : BLOCK_COMPONENTS}
+      >
+        {text}
+      </ReactMarkdown>
+    );
+    setCachedMarkdown(key, node, text.length);
+    return node;
+  }, [inline, searching, text]);
+
   if (!text) return null;
 
   // 搜索时退回纯文本高亮，避免 Markdown 结构把命中词拆散
-  if (searchQuery.trim()) {
+  if (searching) {
     return (
       <div className={`node-markdown-fallback nodrag ${className}`.trim()}>
         {highlightPlainText(formatMentionsForText(text), searchQuery)}
@@ -131,13 +158,7 @@ export function NodeMarkdown({ content, className = "", searchQuery = "", inline
 
   return (
     <div className={`${inline ? "node-markdown-inline" : "node-markdown"} nodrag ${className}`.trim()}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        urlTransform={nodeUrlTransform}
-        components={inline ? INLINE_COMPONENTS : BLOCK_COMPONENTS}
-      >
-        {text}
-      </ReactMarkdown>
+      {rendered}
     </div>
   );
-}
+});

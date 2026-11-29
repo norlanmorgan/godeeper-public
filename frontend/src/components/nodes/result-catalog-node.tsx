@@ -16,7 +16,7 @@ export function ResultCatalogNode({ id, data, selected }: NodeProps<GoDeeperFlow
   const label = data.title?.trim() || t("resultCatalogTitle");
 
   return (
-    <NodeShell id={id} kind={data.kind} selected={selected}>
+    <NodeShell id={id} kind={data.kind} selected={selected} locked={data.locked}>
       <div className="node-inner">
         <CatalogList nodeId={id} catalog={catalog} label={label} />
         <div className="node-footer">

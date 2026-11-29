@@ -38,16 +38,23 @@ interface NodeShellProps {
   id: string;
   kind: string;
   selected: boolean;
+  locked?: boolean;
   onDoubleClick?: (event: React.MouseEvent) => void;
   children: React.ReactNode;
 }
 
-export function NodeShell({ id, kind, selected, onDoubleClick, children }: NodeShellProps) {
+export function NodeShell({ id, kind, selected, locked, onDoubleClick, children }: NodeShellProps) {
   const selectNode = useCanvasStore((state) => state.selectNode);
   const duplicateNode = useCanvasStore((state) => state.duplicateNode);
   const deleteSelectedNodes = useCanvasStore((state) => state.deleteSelectedNodes);
   const toggleNodeLock = useCanvasStore((state) => state.toggleNodeLock);
-  const isLocked = useCanvasStore((state) => Boolean(state.nodes.find((node) => node.id === id)?.data.locked));
+  const ensureNodeBody = useCanvasStore((state) => state.ensureNodeBody);
+  const isLocked = Boolean(locked);
+
+  // 只有真正挂载（可见）的卡片才触发正文加载，实现按需分层。
+  useEffect(() => {
+    ensureNodeBody(id);
+  }, [ensureNodeBody, id]);
   const brokenInputNodeIds = useCanvasStore((state) => state.brokenInputNodeIds);
   const isInputBroken = Boolean(brokenInputNodeIds?.includes(id));
   const mentionPicking = useCanvasStore((state) => state.mentionPicking);

@@ -98,6 +98,12 @@ export interface GoDeeperNodeData extends Record<string, unknown> {
   kind: NodeKind;
   title: string;
   body: string;
+  /** 分层加载：正文尚未取回时显示的短预览 */
+  bodyPreview?: string;
+  /** 正文是否已经从服务端取回；false 时 body 只是预览 */
+  bodyLoaded?: boolean;
+  /** 流式运行中的临时文本；完成后清空并写入正式结果 */
+  streamText?: string;
   width?: number;
   metaLeft?: string;
   metaRight?: string;
@@ -178,6 +184,12 @@ export interface CanvasNodeSeed extends GoDeeperNodeData {
   x: number;
   y: number;
 }
+
+/** 布局快照里的节点：不包含正文，只带短预览 */
+export type CanvasLayoutNodeSeed = Omit<CanvasNodeSeed, "body"> & {
+  bodyPreview?: string;
+  bodyLoaded?: boolean;
+};
 
 export interface CanvasEdgeSeed {
   id: string;

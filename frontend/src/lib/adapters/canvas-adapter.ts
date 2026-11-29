@@ -20,6 +20,7 @@ function toCanvasData(row: any): CanvasData {
     name: row.title ?? "Untitled",
     nodes,
     edges,
+    snapshotVersion: row.snapshotVersion ?? 0,
     createdAt: row.createdAt ?? "",
     updatedAt: row.updatedAt ?? "",
   };

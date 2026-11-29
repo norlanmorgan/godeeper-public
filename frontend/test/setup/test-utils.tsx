@@ -86,6 +86,7 @@ export const mockCanvasStore = {
   duplicateNode: vi.fn(),
   addChildNode: vi.fn(),
   updateNodeData: vi.fn(),
+  ensureNodeBody: vi.fn(),
   pushHistory: vi.fn(),
   focusNode: vi.fn(),
   materializeCatalogItem: vi.fn(() => null),

@@ -33,17 +33,16 @@ node.post("/sync", zValidator("json", syncSchema), async (c) => {
     return c.json({ error: "Canvas not found" }, 404);
   }
 
-  const conflicts = await nodeService.findCrossCanvasConflicts(
-    canvasId,
-    upserts.map((node) => node.id),
-  );
-  if (conflicts.length > 0) {
-    return c.json({ error: "Node id already used in another canvas", nodeIds: conflicts }, 409);
+  const upsertIds = upserts.map((node) => node.id);
+  const inspected = await nodeService.inspectNodeIds(canvasId, upsertIds);
+  if (inspected.conflicts.length > 0) {
+    return c.json({ error: "Node id already used in another canvas", nodeIds: inspected.conflicts }, 409);
   }
 
   const limitCheck = await checkNodeLimit(canvasId, user.id, user.membership, {
-    upsertIds: upserts.map((item) => item.id),
+    upsertIds,
     replace,
+    existingIds: inspected.existing,
   });
   if (limitCheck && !limitCheck.allowed) {
     return c.json({

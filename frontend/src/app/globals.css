@@ -9158,3 +9158,15 @@ input:focus-visible {
 .dark .result-catalog-item {
   border-top-color: rgba(255, 255, 255, 0.1);
 }
+
+/* 流式输出：保留换行、限制高度，避免 token 增长把卡片撑开 */
+.task-stream-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: auto;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.85;
+}
