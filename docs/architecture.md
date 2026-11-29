@@ -16,7 +16,8 @@ GoDeeper is a spatial thinking canvas: users create notes, questions, sources an
 | `backend/` | Hono API: auth, canvas, nodes, tasks, AI, import, share, comments, admin |
 | `packages/pro-contract/` | Public types and capability IDs for the Pro plugin |
 | `packages/pro-stub/` | Empty Pro implementation used by the community edition |
-| `supabase/` | Local Supabase config and database migrations |
+| `supabase/` | Local Supabase config (API `50060`, DB `50061`) and seed data |
+| `backend/src/db/migrations/` | Drizzle SQL migrations applied by `npm run db:migrate` |
 | `docs/` | Public architecture, self-hosting and edition docs |
 
 ## Request flow

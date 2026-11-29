@@ -14,6 +14,7 @@ The commercial Pro edition is assembled from this core plus a private plugin. Pr
 - [Architecture](./docs/architecture.md)
 - [Self-hosting](./docs/self-hosting.md)
 - [Community edition vs Pro](./docs/editions.md)
+- [Release notes 0.2.1](./docs/releases/v0.2.1.md)
 - [Release notes 0.2.0](./docs/releases/v0.2.0.md)
 
 ## Stack
@@ -30,7 +31,15 @@ The commercial Pro edition is assembled from this core plus a private plugin. Pr
 - npm
 - Docker (for local Supabase) or a hosted Postgres/Supabase project
 
-### 2. Backend
+### 2. Local Supabase (optional)
+
+```bash
+npx supabase start
+```
+
+Use the printed local URL and keys in the two env files. This repository's `supabase/config.toml` sets the local API port to `50060` and the database port to `50061` (not the Supabase defaults `54321`/`54322`), so `DATABASE_URL` should use `127.0.0.1:50061` and `SUPABASE_URL` should use `http://127.0.0.1:50060`. Start Supabase before filling in the env files and running migrations.
+
+### 3. Backend
 
 ```bash
 cd backend
@@ -44,9 +53,9 @@ npm run dev
 
 The API runs on `http://localhost:3001`. `GET /health` returns `edition: "stub"` for the community edition.
 
-On Windows you can also run `start-godeeper.cmd`; it creates the env files from the examples and opens both dev servers.
+On Windows you can also run `start-godeeper.cmd`; it creates the env files from the examples and opens both dev servers. If you use a local Supabase, start it first (step 2).
 
-### 3. Frontend
+### 4. Frontend
 
 ```bash
 cd frontend
@@ -57,14 +66,6 @@ npm run dev
 ```
 
 Open `http://localhost:3000`.
-
-### 4. Local Supabase (optional)
-
-```bash
-npx supabase start
-```
-
-Use the printed local URL and keys in the two env files. The local database port is `54322` by default.
 
 ## Tests
 

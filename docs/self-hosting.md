@@ -10,7 +10,7 @@ The community edition can run independently. You need Node.js 20+, npm and a Pos
 npx supabase start
 ```
 
-Use the printed API URL, publishable key and service-role key. The local database port is `54322` by default.
+Use the printed API URL, publishable key and service-role key. This repository's `supabase/config.toml` sets the local API port to `50060` and the database port to `50061` (not the Supabase defaults `54321`/`54322`). Start Supabase before filling in the env files and running migrations below.
 
 ### Option B: hosted Supabase
 
