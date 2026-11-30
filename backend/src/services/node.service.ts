@@ -1,7 +1,9 @@
 import { db } from "../db";
 import { canvases, nodes } from "../db/schema";
-import { eq, and, inArray, or, ilike, not, isNull, like, ne } from "drizzle-orm";
+import { eq, and, inArray, or, ilike, not, isNull, like, ne, sql } from "drizzle-orm";
 import { backlinkSnippet } from "../lib/backlink";
+
+const NODE_UPSERT_CHUNK = 500;
 
 export async function syncNodes(
   canvasId: string,
@@ -25,17 +27,26 @@ export async function syncNodes(
     );
   }
 
-  for (const node of upserts) {
-    await db.insert(nodes).values({
-      id: node.id,
-      canvasId,
-      userId,
-      kind: node.kind,
-      title: node.title,
-      body: node.body,
-    }).onConflictDoUpdate({
+  // 一条多行 upsert 取代逐节点 insert：100 节点从 100 条语句降到 1 条。
+  for (let offset = 0; offset < upserts.length; offset += NODE_UPSERT_CHUNK) {
+    const chunk = upserts.slice(offset, offset + NODE_UPSERT_CHUNK);
+    await db.insert(nodes).values(
+      chunk.map((node) => ({
+        id: node.id,
+        canvasId,
+        userId,
+        kind: node.kind,
+        title: node.title,
+        body: node.body,
+      })),
+    ).onConflictDoUpdate({
       target: nodes.id,
-      set: { kind: node.kind, title: node.title, body: node.body, updatedAt: new Date() },
+      set: {
+        kind: sql`excluded.kind`,
+        title: sql`excluded.title`,
+        body: sql`excluded.body`,
+        updatedAt: new Date(),
+      },
     });
   }
 }
@@ -142,10 +153,17 @@ export async function hasCrossCanvasBacklinks(
  * 同一个节点 id 已存在于别的画布时，拒绝本次保存。
  * 否则 upsert 的冲突目标是全局 `nodes.id`，会把节点静默写到旧画布上。
  */
-export async function findCrossCanvasConflicts(canvasId: string, ids: string[]) {
-  if (ids.length === 0) return [];
+export async function inspectNodeIds(canvasId: string, ids: string[]) {
+  if (ids.length === 0) return { conflicts: [] as string[], existing: new Set<string>() };
   const rows = await db.select({ id: nodes.id, canvasId: nodes.canvasId })
     .from(nodes)
     .where(inArray(nodes.id, ids));
-  return rows.filter((row) => row.canvasId !== canvasId).map((row) => row.id);
+  return {
+    conflicts: rows.filter((row) => row.canvasId !== canvasId).map((row) => row.id),
+    existing: new Set(rows.filter((row) => row.canvasId === canvasId).map((row) => row.id)),
+  };
+}
+
+export async function findCrossCanvasConflicts(canvasId: string, ids: string[]) {
+  return (await inspectNodeIds(canvasId, ids)).conflicts;
 }

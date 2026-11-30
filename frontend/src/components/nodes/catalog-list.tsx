@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { GoDeeperFlowNode } from "@/lib/types";
 import { useCanvasStore } from "@/lib/canvas-store";
 import { useT } from "@/lib/i18n";
@@ -25,7 +26,13 @@ export function CatalogList({ nodeId, catalog, label }: CatalogListProps) {
   const collapsed = catalog.collapsed;
   const isDirections = catalog.mode === "directions";
 
-  const nodes = useCanvasStore((s) => s.nodes);
+  const childNodes = useCanvasStore(
+    useShallow((s) =>
+      s.nodes.filter(
+        (node) => node.data.kind === "task" && node.data.sourceCatalogId === nodeId,
+      ),
+    ),
+  );
   const updateNodeData = useCanvasStore((s) => s.updateNodeData);
   const pushHistory = useCanvasStore((s) => s.pushHistory);
   const materializeCatalogItem = useCanvasStore((s) => s.materializeCatalogItem);
@@ -41,8 +48,7 @@ export function CatalogList({ nodeId, catalog, label }: CatalogListProps) {
 
   // 行状态由「是否已有子任务」派生，删除子节点后自动回到未物化。
   const childByItem = new Map<string, GoDeeperFlowNode>();
-  for (const node of nodes) {
-    if (node.data.kind !== "task" || node.data.sourceCatalogId !== nodeId) continue;
+  for (const node of childNodes) {
     const itemId = node.data.sourceCatalogItemId ?? node.data.sourceResultItemId;
     if (itemId) childByItem.set(itemId, node);
   }

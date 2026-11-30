@@ -1,0 +1,143 @@
+{
+  "label": "0.3.0-after",
+  "recordedAt": "2026-11-29T16:34:30.136Z",
+  "commit": "5ab9295",
+  "branch": "main",
+  "node": "v24.13.0",
+  "platform": "win32-x64",
+  "versions": {
+    "frontend": "0.2.1",
+    "backend": "0.2.1"
+  },
+  "suites": {
+    "flow-nodes": {
+      "suite": "flow-nodes",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:34:03.639Z",
+      "count": 1000,
+      "identityRetention": 0.999,
+      "retainedNodes": 999,
+      "buildMsMedian": 0.14
+    },
+    "history": {
+      "suite": "history",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:34:14.548Z",
+      "nodes": 1000,
+      "edges": 999,
+      "pushMsMedian": 0.074,
+      "heapDeltaBytes": 25464,
+      "canUndo": true
+    },
+    "markdown": {
+      "suite": "markdown",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:33:58.154Z",
+      "chars": 2164,
+      "firstRenderMsMedian": 9.33,
+      "rerender20MsMedian": 1.65
+    },
+    "overlap": {
+      "suite": "overlap",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:33:50.274Z",
+      "msBySize": {
+        "n200": 10.36,
+        "n500": 81.52,
+        "n1000": 171.99
+      },
+      "msBySizeSparse": {
+        "n200": 9.35,
+        "n500": 45.45,
+        "n1000": 58.34
+      },
+      "msBySizeLegacy": {
+        "n200": 10.07,
+        "n500": 76.17,
+        "n1000": 242.3
+      },
+      "msBySizeLegacySparse": {
+        "n200": 10.86,
+        "n500": 59.31,
+        "n1000": 225.86
+      }
+    },
+    "payload": {
+      "suite": "payload",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:34:19.388Z",
+      "nodes": 500,
+      "fullBytes": 2108433,
+      "layoutBytes": 1103138,
+      "layoutWithUrlsBytes": 103223,
+      "oneBodyBytes": 2058,
+      "deltaTargetBytes": 2168
+    },
+    "query-count": {
+      "suite": "query-count",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:34:21.118Z",
+      "upserts": 100,
+      "delta": {
+        "insert": 1,
+        "delete": 0,
+        "values": 1,
+        "onConflict": 1,
+        "where": 0
+      },
+      "replace": {
+        "insert": 1,
+        "delete": 1,
+        "values": 1,
+        "onConflict": 1,
+        "where": 1
+      },
+      "totalStatementsDelta": 1,
+      "totalStatementsReplace": 2
+    },
+    "schema": {
+      "suite": "schema",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:34:19.901Z",
+      "tables": 15,
+      "indexDefinitions": 11,
+      "hasNodesCompositeIndex": true,
+      "hasCanvasUserIndex": false
+    },
+    "snapshot": {
+      "suite": "snapshot",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:34:09.005Z",
+      "nodes": 500,
+      "edges": 499,
+      "fullBytes": 2113102,
+      "layoutBytes": 1269252,
+      "deltaTargetBytes": 2170,
+      "buildMsMedian": 0.29
+    },
+    "visibility": {
+      "suite": "visibility",
+      "label": "0.3.0-after",
+      "recordedAt": "2026-11-29T16:34:26.465Z",
+      "count": 1000,
+      "withoutVisibleOnly": {
+        "visible": false,
+        "count": 1000,
+        "domNodes": 1000,
+        "initMs": 240.30000000074506,
+        "heap": 31200000,
+        "domNodesNow": 1000,
+        "errors": []
+      },
+      "withVisibleOnly": {
+        "visible": true,
+        "count": 1000,
+        "domNodes": 12,
+        "initMs": 188.19999999925494,
+        "heap": 26000000,
+        "domNodesNow": 12,
+        "errors": []
+      }
+    }
+  }
+}

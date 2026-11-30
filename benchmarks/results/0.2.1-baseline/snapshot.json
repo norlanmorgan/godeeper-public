@@ -1,0 +1,10 @@
+{
+  "suite": "snapshot",
+  "label": "0.2.1-baseline",
+  "recordedAt": "2026-11-29T16:03:25.766Z",
+  "nodes": 500,
+  "edges": 499,
+  "fullBytes": 2113102,
+  "deltaTargetBytes": 2170,
+  "buildMsMedian": 0.33
+}

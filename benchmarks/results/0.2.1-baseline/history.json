@@ -1,0 +1,10 @@
+{
+  "suite": "history",
+  "label": "0.2.1-baseline",
+  "recordedAt": "2026-11-29T16:03:20.498Z",
+  "nodes": 1000,
+  "edges": 999,
+  "pushMsMedian": 10.205,
+  "heapDeltaBytes": 24785304,
+  "canUndo": true
+}

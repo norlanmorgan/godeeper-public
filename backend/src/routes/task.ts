@@ -130,6 +130,8 @@ task.post("/:taskId/stream", zValidator("json", runSchema), async (c) => {
 
   const burst = await checkBurstAbuse(user.id);
   if (!burst.allowed) return c.json({ error: burst.reason }, 429);
+  const failCheck = await checkFailureRate(user.id);
+  if (!failCheck.allowed) return c.json({ error: failCheck.reason }, 429);
 
   const usage = await checkAndIncrementAiUsage(user.id, user.membership, {
     feature: "task",
@@ -150,25 +152,52 @@ task.post("/:taskId/stream", zValidator("json", runSchema), async (c) => {
   });
 
   const start = Date.now();
+  const controller = new AbortController();
 
-  return streamSSE(c, async (send) => {
-    try {
-      const stream = await aiService.streamTaskRaw(user.id, prompt, context, resolvedModel, taskType);
-      for await (const chunk of stream) {
-        await send(chunk);
+  return streamSSE(
+    c,
+    async (send) => {
+      try {
+        const stream = await aiService.streamTaskRaw(
+          user.id,
+          prompt,
+          context,
+          resolvedModel,
+          taskType,
+          controller.signal,
+        );
+        let full = "";
+        for await (const chunk of stream) {
+          full += chunk;
+          await send(JSON.stringify({ type: "delta", text: chunk }));
+        }
+        if (controller.signal.aborted) {
+          if (usage.reservationId) await releaseAiUsage(usage.reservationId);
+          return;
+        }
+        await send(JSON.stringify({ type: "done", result: aiService.normalizeTaskRunResult(full) }));
+        if (usage.reservationId) await markAiUsageSuccess(usage.reservationId);
+        await db.update(taskRuns)
+          .set({ status: "success", durationMs: Date.now() - start })
+          .where(eq(taskRuns.id, runId));
+      } catch (err) {
+        if (usage.reservationId) await releaseAiUsage(usage.reservationId);
+        const errorMsg = err instanceof Error ? err.message : "Unknown error";
+        await db.update(taskRuns)
+          .set({ status: "failed", durationMs: Date.now() - start, errorMsg })
+          .where(eq(taskRuns.id, runId));
+        try {
+          await send(JSON.stringify({ type: "error", message: errorMsg }));
+        } catch {
+          /* 连接已断开 */
+        }
       }
-      if (usage.reservationId) await markAiUsageSuccess(usage.reservationId);
-      await db.update(taskRuns)
-        .set({ status: "success", durationMs: Date.now() - start })
-        .where(eq(taskRuns.id, runId));
-    } catch (err) {
-      if (usage.reservationId) await releaseAiUsage(usage.reservationId);
-      const errorMsg = err instanceof Error ? err.message : "Unknown error";
-      await db.update(taskRuns)
-        .set({ status: "failed", durationMs: Date.now() - start, errorMsg })
-        .where(eq(taskRuns.id, runId));
-    }
-  });
+    },
+    () => {
+      controller.abort();
+      if (usage.reservationId) void releaseAiUsage(usage.reservationId);
+    },
+  );
 });
 
 export default task;

@@ -30,7 +30,26 @@ canvas.get("/:id", async (c) => {
   const user = c.get("user");
   const result = await canvasService.getCanvas(id, user.id);
   if (!result) return c.json({ error: "Not found" }, 404);
+  const etag = `W/"${result.snapshotVersion ?? 0}-${new Date(result.updatedAt).getTime()}"`;
+  if (c.req.header("if-none-match") === etag) {
+    return c.body(null, 304, { ETag: etag, "Cache-Control": "private, no-cache" });
+  }
+  c.header("ETag", etag);
+  c.header("Cache-Control", "private, no-cache");
   return c.json(result);
+});
+
+const layoutDeltaSchema = z.object({
+  baseVersion: z.number().int().min(0),
+  nodeUpserts: z.array(z.object({ id: z.string().min(1).max(200) }).passthrough()).max(2_000).optional(),
+  nodeDeletes: z.array(z.string().max(200)).max(2_000).optional(),
+  edgeUpserts: z.array(z.object({ id: z.string().min(1).max(200) }).passthrough()).max(4_000).optional(),
+  edgeDeletes: z.array(z.string().max(200)).max(4_000).optional(),
+  groups: z.unknown().optional(),
+  concepts: z.unknown().optional(),
+  canvasName: z.string().max(200).optional(),
+  guideMode: z.boolean().optional(),
+  selectedNodeId: z.string().max(200).optional(),
 });
 
 const updateSchema = z.object({
@@ -74,6 +93,38 @@ canvas.put("/:id/snapshot", async (c) => {
   const user = c.get("user");
   await canvasService.saveSnapshot(id, user.id, snapshot);
   return c.json({ ok: true });
+});
+
+canvas.patch("/:id/layout", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return invalidId(c, "canvas id");
+  const body = await readJsonBody(c, 1_500_000);
+  if (!body.ok) return c.json({ error: body.error }, body.status);
+  const parsed = layoutDeltaSchema.safeParse(body.value);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid layout delta", issues: parsed.error.issues }, 400);
+  }
+  const user = c.get("user");
+  const { baseVersion, ...delta } = parsed.data;
+  const result = await canvasService.applySnapshotDelta(id, user.id, baseVersion, delta);
+  if (result.status === "not_found") return c.json({ error: "Not found" }, 404);
+  if (result.status === "conflict") {
+    return c.json({ error: "Version conflict", version: result.version }, 409);
+  }
+  return c.json({ ok: true, version: result.version });
+});
+
+canvas.get("/:id/node-bodies", async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return invalidId(c, "canvas id");
+  const ids = (c.req.query("ids") ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .slice(0, 50);
+  const user = c.get("user");
+  const bodies = await canvasService.getNodeBodies(id, user.id, ids);
+  return c.json({ bodies });
 });
 
 canvas.delete("/:id", async (c) => {

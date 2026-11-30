@@ -14,6 +14,7 @@ The commercial Pro edition is assembled from this core plus a private plugin. Pr
 - [Architecture](./docs/architecture.md)
 - [Self-hosting](./docs/self-hosting.md)
 - [Community edition vs Pro](./docs/editions.md)
+- [Release notes 0.3.0](./docs/releases/v0.3.0.md)
 - [Release notes 0.2.1](./docs/releases/v0.2.1.md)
 - [Release notes 0.2.0](./docs/releases/v0.2.0.md)
 

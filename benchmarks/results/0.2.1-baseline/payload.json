@@ -1,0 +1,11 @@
+{
+  "suite": "payload",
+  "label": "0.2.1-baseline",
+  "recordedAt": "2026-11-29T16:25:47.369Z",
+  "nodes": 500,
+  "fullBytes": 2108433,
+  "layoutBytes": 1103138,
+  "layoutWithUrlsBytes": 103223,
+  "oneBodyBytes": 2058,
+  "deltaTargetBytes": 2168
+}

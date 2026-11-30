@@ -26,7 +26,9 @@ import {
   nodeDuplicated,
 } from "@/data/timeline-templates";
 import { t } from "@/lib/i18n";
-import { api } from "@/lib/api";
+import { api, APIError } from "@/lib/api";
+import { persistImageUrl } from "@/lib/image-import";
+import { clearImageUrlCache } from "@/lib/image-url-cache";
 import { boundingBox, findFreeSlot, type PlacementRect } from "@/lib/node-placement";
 import type { DecomposeResult, CritiqueFinding, SocraticTurnResponse } from "@/lib/api";
 import { importAdapter } from "@/lib/adapters/import-adapter";
@@ -168,6 +170,8 @@ export function buildNode(node: CanvasNodeSeed): GoDeeperFlowNode {
   const y = Number.isFinite(normalized.y) ? normalized.y : 0;
   const width = normalized.width ?? (WIDTH_BY_KIND[kind] ?? BASE_NODE_WIDTH);
   const notePages = normalizeNotePages(normalized.notePages);
+  const seededBody = String(normalized.body ?? "");
+  const preview = String(normalized.bodyPreview ?? "");
 
   return {
     id: normalized.id,
@@ -178,7 +182,9 @@ export function buildNode(node: CanvasNodeSeed): GoDeeperFlowNode {
     data: {
       kind,
       title: String(normalized.title ?? FALLBACK_TITLE_BY_KIND[kind]),
-      body: String(normalized.body ?? "") || (notePages ? notePagesToBody(notePages) : ""),
+      body: seededBody || (notePages ? notePagesToBody(notePages) : preview),
+      bodyPreview: normalized.bodyPreview,
+      bodyLoaded: normalized.bodyLoaded ?? (seededBody.length > 0 || notePages != null),
       width,
       metaLeft: normalizeMeta(normalized.metaLeft),
       metaRight: normalizeMeta(normalized.metaRight),
@@ -332,6 +338,24 @@ export function toCanvasEdgeSeed(edge: GoDeeperFlowEdge): CanvasEdgeSeed {
   };
 }
 
+export interface CanvasLayoutSnapshot extends Omit<CanvasState, "nodes"> {
+  nodes: Array<Omit<CanvasNodeSeed, "body"> & { bodyPreview?: string; bodyLoaded?: boolean }>;
+}
+
+/** 布局快照：正文外置到 nodes 表，这里只保留短预览与结构字段。 */
+export function toCanvasLayoutSnapshot(state: CanvasStore): CanvasLayoutSnapshot {
+  const snapshot = toCanvasStateSnapshot(state);
+  return {
+    ...snapshot,
+    timeline: snapshot.timeline.slice(-200),
+    nodes: snapshot.nodes.map(({ body, ...rest }) => ({
+      ...rest,
+      bodyPreview: body.slice(0, 280),
+      bodyLoaded: false,
+    })),
+  };
+}
+
 export function toCanvasStateSnapshot(state: CanvasStore): CanvasState {
   return {
     selectedNodeId: state.selectedNodeId ?? "",
@@ -396,8 +420,10 @@ function updateNodeStatus(
   );
 }
 
+const MAX_TIMELINE_ITEMS = 200;
+
 function appendTimelineItem(timeline: TraceItem[], item: TraceItem) {
-  return [...timeline, item];
+  return [...timeline, item].slice(-MAX_TIMELINE_ITEMS);
 }
 
 /** 从一批起始节点沿现有连线收集所有下游节点。 */
@@ -513,14 +539,93 @@ function nodeBoxSize(node: GoDeeperFlowNode) {
  * - fixedIds 里的节点（正在被拖的节点）不动，只推其它节点
  * - 不用斥力模拟：那需要逐帧演算，松手后卡片还会自己滑、结果不可复现
  */
-function resolveOverlaps(
-  nodes: GoDeeperFlowNode[],
-  fixedIds: ReadonlySet<string> = new Set(),
-  iterations = COLLISION_MAX_ITERATIONS,
-  lockedIds: ReadonlySet<string> = new Set(),
-): GoDeeperFlowNode[] {
-  const result = nodes.map((n) => ({ ...n, position: { ...n.position } }));
+const nodeIndexCache = new WeakMap<GoDeeperFlowNode[], Map<string, GoDeeperFlowNode>>();
 
+/** 按 nodes 数组身份缓存 id 索引；store 每次变更会换新数组，索引随之失效。 */
+export function getNodeIndex(nodes: GoDeeperFlowNode[]): Map<string, GoDeeperFlowNode> {
+  let index = nodeIndexCache.get(nodes);
+  if (!index) {
+    index = new Map(nodes.map((node) => [node.id, node]));
+    nodeIndexCache.set(nodes, index);
+  }
+  return index;
+}
+
+interface OverlapBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const OVERLAP_CELL = 512;
+
+/**
+ * 只把节点登记到它覆盖的网格单元，查询时只看“被膨胀后的包围盒”覆盖的单元。
+ * 与全量两两比较的结果一致，但把每次迭代的候选对数从 N² 降到邻域规模。
+ */
+class OverlapGrid {
+  private cells = new Map<string, Set<number>>();
+  private boxes: Array<OverlapBox | undefined> = [];
+
+  private keys(box: OverlapBox): string[] {
+    const left = Math.floor(box.left / OVERLAP_CELL);
+    const right = Math.floor(box.right / OVERLAP_CELL);
+    const top = Math.floor(box.top / OVERLAP_CELL);
+    const bottom = Math.floor(box.bottom / OVERLAP_CELL);
+    const keys: string[] = [];
+    for (let x = left; x <= right; x++) {
+      for (let y = top; y <= bottom; y++) keys.push(`${x},${y}`);
+    }
+    return keys;
+  }
+
+  set(index: number, box: OverlapBox): void {
+    this.boxes[index] = box;
+    for (const key of this.keys(box)) {
+      let cell = this.cells.get(key);
+      if (!cell) {
+        cell = new Set();
+        this.cells.set(key, cell);
+      }
+      cell.add(index);
+    }
+  }
+
+  move(index: number, box: OverlapBox): void {
+    const previous = this.boxes[index];
+    if (previous) {
+      for (const key of this.keys(previous)) {
+        const cell = this.cells.get(key);
+        cell?.delete(index);
+        if (cell && cell.size === 0) this.cells.delete(key);
+      }
+    }
+    this.set(index, box);
+  }
+
+  query(box: OverlapBox): number[] {
+    const found = new Set<number>();
+    for (const key of this.keys(box)) {
+      const cell = this.cells.get(key);
+      if (!cell) continue;
+      for (const index of cell) found.add(index);
+    }
+    return [...found].sort((a, b) => a - b);
+  }
+}
+
+/**
+ * 小画布上的全量实现：逻辑与 0.2.1 完全一致。
+ * 保持独立而紧凑，避免大函数影响 V8 内联；<=512 节点时它比网格更快。
+ */
+function resolveOverlapsFullScan(
+  nodes: GoDeeperFlowNode[],
+  fixedIds: ReadonlySet<string>,
+  iterations: number,
+  lockedIds: ReadonlySet<string>,
+): GoDeeperFlowNode[] {
+  const result = nodes.map((node) => ({ ...node, position: { ...node.position } }));
   for (let iter = 0; iter < iterations; iter++) {
     let moved = false;
     for (let i = 0; i < result.length; i++) {
@@ -528,6 +633,124 @@ function resolveOverlaps(
       if (a.hidden) continue;
       const sa = nodeBoxSize(a);
       for (let j = i + 1; j < result.length; j++) {
+        const b = result[j];
+        if (b.hidden) continue;
+        const sb = nodeBoxSize(b);
+        const aL = a.position.x, aT = a.position.y, aR = aL + sa.width, aB = aT + sa.height;
+        const bL = b.position.x, bT = b.position.y, bR = bL + sb.width, bB = bT + sb.height;
+        const gapX = Math.max(aL, bL) - Math.min(aR, bR);
+        const gapY = Math.max(aT, bT) - Math.min(aB, bB);
+        if (gapX >= COLLISION_GAP || gapY >= COLLISION_GAP) continue;
+        const penX = COLLISION_GAP - gapX;
+        const penY = COLLISION_GAP - gapY;
+        const alongX = penX <= penY;
+        const fixedA = fixedIds.has(a.id);
+        const fixedB = fixedIds.has(b.id);
+        const lockedA = lockedIds.has(a.id);
+        const lockedB = lockedIds.has(b.id);
+        if (lockedA && lockedB) continue;
+        if (fixedA && fixedB && !lockedA && !lockedB) continue;
+        const dx = (aL + sa.width / 2) - (bL + sb.width / 2);
+        const dy = (aT + sa.height / 2) - (bT + sb.height / 2);
+        const dirX = dx === 0 ? 1 : Math.sign(dx);
+        const dirY = dy === 0 ? 1 : Math.sign(dy);
+        let pushA: boolean;
+        if (lockedA || lockedB) pushA = lockedB;
+        else pushA = fixedB && !fixedA;
+        const target = pushA ? a : b;
+        const signX = pushA ? dirX : -dirX;
+        const signY = pushA ? dirY : -dirY;
+        if (alongX) target.position = { ...target.position, x: target.position.x + signX * penX };
+        else target.position = { ...target.position, y: target.position.y + signY * penY };
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return result;
+}
+
+export function resolveOverlaps(
+  nodes: GoDeeperFlowNode[],
+  fixedIds: ReadonlySet<string> = new Set(),
+  iterations = COLLISION_MAX_ITERATIONS,
+  lockedIds: ReadonlySet<string> = new Set(),
+): GoDeeperFlowNode[] {
+  if (nodes.length <= 512) return resolveOverlapsFullScan(nodes, fixedIds, iterations, lockedIds);
+  // 结构共享：只克隆真正被推动的节点，未受影响的节点保持原对象身份。
+  const result = nodes.slice();
+  const cloned = new Set<number>();
+  const ensureCloned = (index: number): GoDeeperFlowNode => {
+    if (!cloned.has(index)) {
+      const source = result[index];
+      result[index] = { ...source, position: { ...source.position } };
+      cloned.add(index);
+    }
+    return result[index];
+  };
+
+  const boxOf = (node: GoDeeperFlowNode): OverlapBox => {
+    const size = nodeBoxSize(node);
+    return {
+      left: node.position.x,
+      top: node.position.y,
+      right: node.position.x + size.width,
+      bottom: node.position.y + size.height,
+    };
+  };
+
+  // 小画布上全量扫描的常数更小；只有大画布才值得维护网格。
+  let fullScanAll = result.length <= 512;
+  let densityDecided = fullScanAll;
+  for (let iter = 0; iter < iterations; iter++) {
+    // 已经判定为密集画布后，后续迭代不再需要网格。
+    let grid: OverlapGrid | null = null;
+    if (!fullScanAll || !densityDecided) {
+      grid = new OverlapGrid();
+      for (let index = 0; index < result.length; index++) {
+        const node = result[index];
+        if (!node.hidden) grid.set(index, boxOf(node));
+      }
+    }
+
+    let moved = false;
+    for (let i = 0; i < result.length; i++) {
+      if (result[i].hidden) continue;
+      let a = result[i];
+      const sa = nodeBoxSize(a);
+      const expand = (node: GoDeeperFlowNode): OverlapBox => {
+        const box = boxOf(node);
+        return {
+          left: box.left - COLLISION_GAP,
+          right: box.right + COLLISION_GAP,
+          top: box.top - COLLISION_GAP,
+          bottom: box.bottom + COLLISION_GAP,
+        };
+      };
+      const remaining = result.length - i - 1;
+      // 用第一个节点做一次密度采样：密集画布上候选几乎等于全集，
+      // 此时整轮直接全量扫描，比每个节点都维护候选集合更便宜。
+      if (!densityDecided && grid) {
+        densityDecided = true;
+        fullScanAll = grid.query(expand(a)).filter((index) => index > i).length > Math.max(32, remaining * 0.5);
+      }
+      let gridMode = !fullScanAll;
+      let candidates: number[] = [];
+      if (!gridMode) {
+        candidates = Array.from({ length: remaining }, (_, offset) => i + 1 + offset);
+      } else if (grid) {
+        candidates = grid.query(expand(a)).filter((index) => index > i);
+        if (candidates.length > Math.max(32, remaining * 0.5)) {
+          gridMode = false;
+          candidates = Array.from({ length: remaining }, (_, offset) => i + 1 + offset);
+        } else {
+          candidates.sort((x, y) => x - y);
+        }
+      }
+      const candidateSet = gridMode ? new Set(candidates) : null;
+
+      for (let cursor = 0; cursor < candidates.length; cursor++) {
+        const j = candidates[cursor];
         const b = result[j];
         if (b.hidden) continue;
         const sb = nodeBoxSize(b);
@@ -564,14 +787,32 @@ function resolveOverlaps(
         } else {
           pushA = fixedB && !fixedA;
         }
-        const node = pushA ? a : b;
         const signX = pushA ? dirX : -dirX;
         const signY = pushA ? dirY : -dirY;
 
-        if (alongX) {
-          node.position = { ...node.position, x: node.position.x + signX * penX };
+        if (pushA) {
+          a = ensureCloned(i);
+          a.position = alongX
+            ? { ...a.position, x: a.position.x + signX * penX }
+            : { ...a.position, y: a.position.y + signY * penY };
+          if (grid) grid.move(i, boxOf(a));
+          if (gridMode && candidateSet && grid) {
+            // a 移动后可能进入新的邻域，把还没处理过的 j 补进候选，保持与全量扫描一致的顺序。
+            const extra = grid
+              .query(expand(a))
+              .filter((index) => index > j && !candidateSet.has(index));
+            if (extra.length > 0) {
+              for (const index of extra) candidateSet.add(index);
+              candidates.push(...extra);
+              candidates.sort((x, y) => x - y);
+            }
+          }
         } else {
-          node.position = { ...node.position, y: node.position.y + signY * penY };
+          const movedNode = ensureCloned(j);
+          movedNode.position = alongX
+            ? { ...movedNode.position, x: movedNode.position.x + signX * penX }
+            : { ...movedNode.position, y: movedNode.position.y + signY * penY };
+          if (grid) grid.move(j, boxOf(movedNode));
         }
         moved = true;
       }
@@ -589,7 +830,9 @@ const undoStack: HistoryEntry[] = [];
 const redoStack: HistoryEntry[] = [];
 
 function pushHistory(nodes: GoDeeperFlowNode[], edges: GoDeeperFlowEdge[]) {
-  undoStack.push({ nodes: structuredClone(nodes), edges: structuredClone(edges) });
+  // store 的更新始终是“替换数组/节点”而不是原地修改，因此历史项可以直接
+  // 持有引用；后续编辑会生成新数组，旧快照自然保持不可变。
+  undoStack.push({ nodes, edges });
   if (undoStack.length > MAX_HISTORY) undoStack.shift();
   redoStack.length = 0;
 }
@@ -808,10 +1051,33 @@ interface CanvasStore {
   exportOpen: boolean;
   setExportOpen: (value: boolean) => void;
   saveCurrentCanvas: () => Promise<void>;
+  ensureNodeBody: (nodeId: string) => void;
+  migrateLegacyImages: () => Promise<void>;
   deleteCanvas: (canvasId: string) => Promise<void>;
   canvasHistory: string[];
   goBackCanvas: () => void;
 }
+
+interface SavedBaseline {
+  canvasId: string;
+  version: number;
+  layout: CanvasLayoutSnapshot;
+  nodeJson: Map<string, string>;
+  edgeJson: Map<string, string>;
+  bodies: Map<string, string>;
+}
+
+let saveBaseline: SavedBaseline | null = null;
+
+/** 切换/恢复画布后需要重新建立保存基线。 */
+export function resetSaveBaseline(): void {
+  saveBaseline = null;
+}
+
+// 分层加载：只对真正挂载（可见）的卡片按批取正文。
+const bodyQueue = new Set<string>();
+const bodyInFlight = new Set<string>();
+let bodyTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useCanvasStore = create<CanvasStore>((set, get) => {
   const makeEdge = (seed: CanvasEdgeSeed) => buildEdge(seed, get().edgeStyle);
@@ -920,14 +1186,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const entry = undoStack.pop();
     if (!entry) return;
     const { nodes, edges } = get();
-    redoStack.push({ nodes: structuredClone(nodes), edges: structuredClone(edges) });
+    redoStack.push({ nodes, edges });
     set({ nodes: entry.nodes, edges: entry.edges, brokenInputNodeIds: [], canUndo: undoStack.length > 0, canRedo: true });
   },
   redo: () => {
     const entry = redoStack.pop();
     if (!entry) return;
     const { nodes, edges } = get();
-    undoStack.push({ nodes: structuredClone(nodes), edges: structuredClone(edges) });
+    undoStack.push({ nodes, edges });
     set({ nodes: entry.nodes, edges: entry.edges, brokenInputNodeIds: [], canUndo: true, canRedo: redoStack.length > 0 });
   },
   pushHistory: () => {
@@ -1647,19 +1913,146 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     if (!isAuthenticated()) return;
     // Skip if canvas ID is local (not a backend UUID)
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(state.activeCanvasId)) return;
-    const snapshot = toCanvasStateSnapshot(state);
-    const upserts = snapshot.nodes.map((node) => ({
-      id: node.id,
-      kind: node.kind,
-      title: node.title,
-      body: node.body ?? "",
-    }));
+
+    const layout = toCanvasLayoutSnapshot(state);
+    const layoutNodes = layout.nodes as unknown as Array<Record<string, unknown> & { id: string }>;
+    const layoutEdges = layout.edges as unknown as Array<Record<string, unknown> & { id: string }>;
+    const nodeJson = new Map<string, string>(
+      layoutNodes.map((node) => [node.id, JSON.stringify(node)]),
+    );
+    const edgeJson = new Map<string, string>(
+      layoutEdges.map((edge) => [edge.id, JSON.stringify(edge)]),
+    );
+    const baseline = saveBaseline?.canvasId === state.activeCanvasId ? saveBaseline : null;
+
+    const currentBodies = new Map<string, string>();
+    const bodyUpserts: Array<{ id: string; kind: string; title: string; body: string }> = [];
+    for (const node of state.nodes) {
+      // 尚未取回正文时不要用预览覆盖服务端正文。
+      if (node.data.bodyLoaded === false) continue;
+      const body = node.data.body ?? "";
+      currentBodies.set(node.id, body);
+      if (!baseline || baseline.bodies.get(node.id) !== body) {
+        bodyUpserts.push({ id: node.id, kind: node.data.kind, title: node.data.title, body });
+      }
+    }
+    const deletedIds = baseline
+      ? [...baseline.nodeJson.keys()].filter((id) => !nodeJson.has(id))
+      : [];
+
     try {
-      await api.saveSnapshot(state.activeCanvasId, snapshot);
-      await api.syncNodes(state.activeCanvasId, upserts, [], true);
+      // 先写正文再写布局：旧画布首次升级时，避免布局先落库而正文尚未同步。
+      if (bodyUpserts.length > 0 || deletedIds.length > 0) {
+        await api.syncNodes(state.activeCanvasId, bodyUpserts, deletedIds, false);
+      }
+
+      let version = baseline?.version ?? 0;
+      if (!baseline) {
+        const saved = await api.saveSnapshot(state.activeCanvasId, layout);
+        version = saved.version ?? 0;
+      } else {
+        const nodeUpserts = layoutNodes.filter(
+          (node) => baseline.nodeJson.get(node.id) !== nodeJson.get(node.id),
+        );
+        const edgeUpserts = layoutEdges.filter(
+          (edge) => baseline.edgeJson.get(edge.id) !== edgeJson.get(edge.id),
+        );
+        const edgeDeletes = [...baseline.edgeJson.keys()].filter((id) => !edgeJson.has(id));
+        const metaChanged =
+          JSON.stringify(baseline.layout.groups ?? []) !== JSON.stringify(layout.groups ?? []) ||
+          JSON.stringify(baseline.layout.concepts ?? []) !== JSON.stringify(layout.concepts ?? []) ||
+          baseline.layout.canvasName !== layout.canvasName ||
+          baseline.layout.guideMode !== layout.guideMode ||
+          baseline.layout.selectedNodeId !== layout.selectedNodeId;
+
+        if (nodeUpserts.length || deletedIds.length || edgeUpserts.length || edgeDeletes.length || metaChanged) {
+          try {
+            const saved = await api.saveLayoutDelta(state.activeCanvasId, {
+              baseVersion: baseline.version,
+              nodeUpserts,
+              nodeDeletes: deletedIds,
+              edgeUpserts,
+              edgeDeletes,
+              groups: layout.groups,
+              concepts: layout.concepts,
+              canvasName: layout.canvasName,
+              guideMode: layout.guideMode,
+              selectedNodeId: layout.selectedNodeId,
+            });
+            version = saved.version;
+          } catch (error) {
+            // 多标签页写冲突：退回整包布局保存，随后重建基线。
+            if (!(error instanceof APIError) || error.status !== 409) throw error;
+            const saved = await api.saveSnapshot(state.activeCanvasId, layout);
+            version = saved.version ?? baseline.version;
+          }
+        }
+      }
+
+      const mergedBodies = new Map(baseline?.bodies ?? []);
+      for (const [id, body] of currentBodies) mergedBodies.set(id, body);
+      for (const id of deletedIds) mergedBodies.delete(id);
+      saveBaseline = {
+        canvasId: state.activeCanvasId,
+        version,
+        layout,
+        nodeJson,
+        edgeJson,
+        bodies: mergedBodies,
+      };
       set({ saveState: "Saved" });
     } catch {
       set({ saveState: "Error" });
+    }
+  },
+  ensureNodeBody: (nodeId) => {
+    const state = get();
+    const node = getNodeIndex(state.nodes).get(nodeId);
+    if (!node || node.data.bodyLoaded !== false) return;
+    if (bodyQueue.has(nodeId) || bodyInFlight.has(nodeId)) return;
+    bodyQueue.add(nodeId);
+    if (bodyTimer !== null) return;
+    bodyTimer = setTimeout(() => {
+      bodyTimer = null;
+      const canvasId = get().activeCanvasId;
+      const ids = [...bodyQueue].slice(0, 50);
+      for (const id of ids) {
+        bodyQueue.delete(id);
+        bodyInFlight.add(id);
+      }
+      if (ids.length === 0) return;
+      void api.getNodeBodies(canvasId, ids)
+        .then((bodies) => {
+          if (get().activeCanvasId !== canvasId) return;
+          set((current) => {
+            let changed = false;
+            const nodes = current.nodes.map((item) => {
+              const body = bodies[item.id];
+              if (body === undefined || item.data.bodyLoaded !== false) return item;
+              changed = true;
+              return { ...item, data: { ...item.data, body, bodyLoaded: true } };
+            });
+            return changed ? { nodes } : {};
+          });
+        })
+        .catch(() => {
+          /* 正文加载失败时保留预览；重新挂载会再试一次 */
+        })
+        .finally(() => {
+          for (const id of ids) bodyInFlight.delete(id);
+        });
+    }, 30);
+  },
+  migrateLegacyImages: async () => {
+    if (!isAuthenticated()) return;
+    const images = get().nodes.filter(
+      (node) => node.data.kind === "image" && node.data.thumbnailUrl?.startsWith("data:"),
+    );
+    for (const node of images) {
+      const legacy = node.data.thumbnailUrl;
+      if (!legacy) continue;
+      const url = await persistImageUrl(legacy);
+      if (url !== legacy) get().updateNodeData(node.id, { thumbnailUrl: url });
     }
   },
   setActiveCanvasId: async (canvasId) => {
@@ -1700,6 +2093,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
 
     undoStack.length = 0;
     redoStack.length = 0;
+    resetSaveBaseline();
     set({
       activeCanvasId: canvasId,
       canvases: savedCanvases,
@@ -1725,10 +2119,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       canRedo: false,
       search: "",
     });
+    void get().migrateLegacyImages();
   },
   resetForAuthChange: () => {
     undoStack.length = 0;
     redoStack.length = 0;
+    clearImageUrlCache();
+    resetSaveBaseline();
     const seed = initialCanvas;
     set({
       nodes: seed.nodes.map(buildNode),
@@ -1993,8 +2390,10 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       canUndo: undoStack.length > 0,
       canRedo: false,
     });
+    resetSaveBaseline();
     const restored = get();
     set({ canvases: { ...restored.canvases, [restored.activeCanvasId]: toCanvasStateSnapshot(restored) } });
+    void get().migrateLegacyImages();
   },
   addLinkNodeAt: (input, x, y) => {
     pushHistory(get().nodes, get().edges);
@@ -2345,7 +2744,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     }
 
     const taskType = detectTaskType(`${taskNode.data.title}\n${formatMentionsForText(taskNode.data.body)}`);
-    get().updateNodeData(taskNodeId, { taskType });
+    get().updateNodeData(taskNodeId, { taskType, streamText: undefined });
 
     set((state) => ({
       nodes: updateNodeStatus(state.nodes, taskNodeId, "running", statusLabel("running", get().language), { taskError: null }),
@@ -2457,13 +2856,34 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
         }
       }
 
+      let pendingStream = "";
+      let streamTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushStream = () => {
+        streamTimer = null;
+        const text = pendingStream.slice(-4000);
+        pendingStream = "";
+        const current = get().nodes.find((node) => node.id === taskNodeId);
+        if (!current || current.data.taskStatus !== "running" || controller.signal.aborted) return;
+        get().updateNodeData(taskNodeId, { streamText: text });
+      };
+      const onChunk = (chunk: string) => {
+        pendingStream += chunk;
+        if (streamTimer !== null) return;
+        streamTimer = setTimeout(flushStream, 80);
+      };
+
       runLLMTask(baseUrl, apiKey, activeModel, prompt, context, controller.signal, get().language, taskType, {
         mode: useGuidePlan,
         child: isGuideChild,
-      })
+      }, onChunk)
         .then((payload) => {
+          if (streamTimer !== null) {
+            clearTimeout(streamTimer);
+            streamTimer = null;
+          }
           // 用户已点「停止」：请求可能已发出，但结果绝不能再写回画布。
           if (controller.signal.aborted) return;
+          get().updateNodeData(taskNodeId, { streamText: undefined });
           const { results, title, mode, summary, items, backfill } = payload;
           const taskWidth = taskNode?.data.width ?? BASE_NODE_WIDTH;
           const baseX = taskNode.position.x + taskWidth + 60;

@@ -14,7 +14,7 @@ npm run test:watch  # 监听模式
 - 想隔离测试数据时，在 `backend/.env.test.local` 或系统环境里设置：
 
 ```bash
-TEST_DATABASE_URL=postgresql://postgres:password@127.0.0.1:54322/godeeper_test
+TEST_DATABASE_URL=postgresql://postgres:password@127.0.0.1:50061/godeeper_test
 ```
 
 `tests/setup.ts` 会在导入应用前把 `DATABASE_URL` 替换成它。测试库需要先执行迁移/建表。

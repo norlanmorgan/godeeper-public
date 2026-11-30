@@ -2,12 +2,17 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { TaskNode } from "@/components/nodes/task-node";
 import { mockCanvasStore, mockTaskNode } from "../setup/test-utils";
 
-vi.mock("@/lib/canvas-store", () => ({
-  useCanvasStore: vi.fn((selector) => {
+vi.mock("@/lib/canvas-store", () => {
+  const store = vi.fn((selector) => {
     const state = mockCanvasStore;
     return selector ? selector(state) : state;
-  }),
-}));
+  }) as unknown as { getState: () => typeof mockCanvasStore };
+  store.getState = () => mockCanvasStore;
+  return {
+    useCanvasStore: store,
+    getNodeIndex: (nodes: Array<{ id: string }>) => new Map(nodes.map((node) => [node.id, node])),
+  };
+});
 
 const guideData = {
   ...mockTaskNode.data,

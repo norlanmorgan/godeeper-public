@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import type { NodeProps } from "@xyflow/react";
-import { useCanvasStore } from "@/lib/canvas-store";
+import { getNodeIndex, useCanvasStore } from "@/lib/canvas-store";
 import { useT } from "@/lib/i18n";
 import type { GoDeeperFlowNode } from "@/lib/types";
 import { ChevronDown, Star, Square } from "lucide-react";
@@ -23,7 +23,7 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   const removeChip = useCanvasStore((state) => state.removeChip);
   const validatedModels = useCanvasStore((s) => s.validatedModels);
   const defaultModel = useCanvasStore((s) => s.defaultModel);
-  const nodes = useCanvasStore((s) => s.nodes);
+
   const openMentionPicker = useCanvasStore((s) => s.openMentionPicker);
   const mentionPicking = useCanvasStore((s) => s.mentionPicking);
   const focusNode = useCanvasStore((s) => s.focusNode);
@@ -61,7 +61,7 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
 
   const directionsCatalog = data.catalog?.mode === "directions" ? data.catalog : null;
   const sourceCatalog = data.sourceCatalogId
-    ? nodes.find((node) => node.id === data.sourceCatalogId)
+    ? getNodeIndex(useCanvasStore.getState().nodes).get(data.sourceCatalogId)
     : undefined;
   const isGuideChild =
     data.sourceCatalogKind === "guide"
@@ -201,7 +201,7 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   const currentModel = data.metaLeft || defaultModel || t("selectModel");
 
   return (
-    <NodeShell id={id} kind={isInspiration ? "inspire" : data.kind} selected={selected}>
+    <NodeShell id={id} kind={isInspiration ? "inspire" : data.kind} selected={selected} locked={data.locked}>
       <div className="node-inner">
         <div className="task-header">
           <span className="node-chip">{nodeLabel}</span>
@@ -283,7 +283,13 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
               setIsEditingPrompt(true);
             }}
           >
-            {data.body ? <NodeMarkdown content={data.body} /> : t("clickEditPrompt")}
+            {data.taskStatus === "running" && data.streamText ? (
+              <div className="task-stream-text">{data.streamText}</div>
+            ) : data.body ? (
+              <NodeMarkdown content={data.body} />
+            ) : (
+              t("clickEditPrompt")
+            )}
           </div>
         )}
         {directionsCatalog ? (

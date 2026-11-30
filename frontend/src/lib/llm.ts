@@ -73,8 +73,12 @@ export async function runLLMTask(
   _language?: "zh" | "en",
   taskType?: string,
   guide?: { mode?: boolean; child?: boolean },
+  onChunk?: (chunk: string) => void,
 ): Promise<LLMTaskResponse> {
-  const res = await api.runTask("inline", prompt, context, _modelName, taskType, guide, _signal);
+  const useStream = Boolean(onChunk && process.env.NEXT_PUBLIC_API_URL && !guide?.mode && !guide?.child);
+  const res = useStream && onChunk
+    ? await api.streamTask("inline", prompt, context, _modelName, onChunk, _signal, taskType)
+    : await api.runTask("inline", prompt, context, _modelName, taskType, guide, _signal);
   return {
     results: res.results ?? [],
     title: res.title,

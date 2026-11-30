@@ -1,0 +1,22 @@
+{
+  "suite": "query-count",
+  "label": "0.3.0-after",
+  "recordedAt": "2026-11-29T16:34:21.118Z",
+  "upserts": 100,
+  "delta": {
+    "insert": 1,
+    "delete": 0,
+    "values": 1,
+    "onConflict": 1,
+    "where": 0
+  },
+  "replace": {
+    "insert": 1,
+    "delete": 1,
+    "values": 1,
+    "onConflict": 1,
+    "where": 1
+  },
+  "totalStatementsDelta": 1,
+  "totalStatementsReplace": 2
+}

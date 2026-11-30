@@ -1,14 +1,29 @@
 import type { GoDeeperFlowNode, GoDeeperFlowEdge, CanvasNodeSeed, CanvasEdgeSeed, SocraticDimension } from './types';
 import type { QualityEvaluation } from './question-quality';
 import { getToken, refreshAccessToken } from './auth';
+import { createSSEParser } from './sse';
 
 export interface CanvasData {
   id: string;
   name: string;
   nodes: GoDeeperFlowNode[];
   edges: GoDeeperFlowEdge[];
+  snapshotVersion?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LayoutDeltaPayload {
+  baseVersion: number;
+  nodeUpserts?: Array<Record<string, unknown> & { id: string }>;
+  nodeDeletes?: string[];
+  edgeUpserts?: Array<Record<string, unknown> & { id: string }>;
+  edgeDeletes?: string[];
+  groups?: unknown;
+  concepts?: unknown;
+  canvasName?: string;
+  guideMode?: boolean;
+  selectedNodeId?: string;
 }
 
 export type TaskGuideRole = "foundation" | "compare" | "mechanism" | "judgement";
@@ -313,6 +328,32 @@ class APIService {
     return response.json();
   }
 
+  // Image upload (canvas image nodes). Returns a private storage object path.
+  async uploadImage(dataUrl: string): Promise<string> {
+    const token = getToken();
+    const blob = await (await fetch(dataUrl)).blob();
+    const form = new FormData();
+    form.append('file', blob, `image.${blob.type.split('/')[1] || 'jpg'}`);
+    const response = await fetch(`${API_BASE}/upload/image`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json() as { path?: string };
+    if (!payload.path) throw new Error('Missing image path');
+    return payload.path;
+  }
+
+  async signImageUrls(paths: string[]): Promise<Record<string, string>> {
+    if (paths.length === 0) return {};
+    const result = await this.request<{ urls: Record<string, string> }>('/upload/sign', {
+      method: 'POST',
+      body: JSON.stringify({ paths }),
+    });
+    return result.urls;
+  }
+
   // OCR (note card)
   async parseNoteImage(blob: Blob, filename = "note-image.jpg"): Promise<OcrPagePayload> {
     const token = getToken();
@@ -357,6 +398,27 @@ class APIService {
     return this.request<any>(`/canvas/${id}`);
   }
 
+  async saveSnapshot(id: string, snapshot: unknown) {
+    return this.request<{ ok: boolean; version?: number }>(`/canvas/${id}/snapshot`, {
+      method: 'PUT',
+      body: JSON.stringify(snapshot),
+    });
+  }
+
+  async saveLayoutDelta(id: string, delta: LayoutDeltaPayload) {
+    return this.request<{ ok: boolean; version: number }>(`/canvas/${id}/layout`, {
+      method: 'PATCH',
+      body: JSON.stringify(delta),
+    });
+  }
+
+  async getNodeBodies(id: string, ids: string[]) {
+    if (ids.length === 0) return {} as Record<string, string>;
+    return this.request<{ bodies: Record<string, string> }>(
+      `/canvas/${id}/node-bodies?ids=${encodeURIComponent(ids.join(','))}`,
+    ).then((result) => result.bodies);
+  }
+
   async getPublicCanvas(id: string) {
     return this.request<{
       canvasId: string;
@@ -378,13 +440,6 @@ class APIService {
     return this.request(`/canvas/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
-    });
-  }
-
-  async saveSnapshot(id: string, snapshot: unknown) {
-    return this.request<{ ok: boolean }>(`/canvas/${id}/snapshot`, {
-      method: 'PUT',
-      body: JSON.stringify(snapshot),
     });
   }
 
@@ -463,7 +518,9 @@ class APIService {
     context: string[],
     model: string,
     onChunk: (chunk: string) => void,
-  ) {
+    signal?: AbortSignal,
+    taskType?: string,
+  ): Promise<TaskResult> {
     const token = getToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -471,7 +528,13 @@ class APIService {
     const response = await fetch(`${API_BASE}/task/${taskId}/stream`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ prompt, context, ...(model ? { model } : {}) }),
+      signal,
+      body: JSON.stringify({
+        prompt,
+        context,
+        ...(model ? { model } : {}),
+        ...(taskType ? { taskType } : {}),
+      }),
     });
 
     if (!response.ok) {
@@ -482,11 +545,35 @@ class APIService {
     if (!reader) throw new Error('No response body');
 
     const decoder = new TextDecoder();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      onChunk(decoder.decode(value, { stream: true }));
+    let final: TaskResult | null = null;
+    let streamError: string | null = null;
+    const parser = createSSEParser((data) => {
+      let event: { type?: string; text?: string; result?: TaskResult; message?: string };
+      try {
+        event = JSON.parse(data);
+      } catch {
+        onChunk(data);
+        return;
+      }
+      if (event.type === 'delta' && typeof event.text === 'string') onChunk(event.text);
+      else if (event.type === 'done' && event.result) final = event.result;
+      else if (event.type === 'error') streamError = event.message ?? 'AI task failed';
+      else if (typeof data === 'string') onChunk(data);
+    });
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parser(decoder.decode(value, { stream: true }));
+      }
+    } finally {
+      reader.releaseLock();
     }
+
+    if (streamError) throw new Error(streamError);
+    if (!final) throw new Error('AI stream ended without result');
+    return final;
   }
 
   // Import

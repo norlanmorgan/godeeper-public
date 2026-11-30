@@ -1,6 +1,7 @@
 import "./env";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { compress } from "hono/compress";
 import { logger } from "hono/logger";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
@@ -18,6 +19,7 @@ import knowledge from "./routes/knowledge";
 import admin from "./routes/admin";
 import aiRoutes from "./routes/ai";
 import qualityRoute from "./routes/quality";
+import uploadRoute from "./routes/upload";
 import { authMiddleware } from "./middleware/auth";
 import { requireCapability } from "./middleware/capability";
 import { isUuid } from "./lib/params";
@@ -57,6 +59,7 @@ export function createApp() {
     origin: allowedOrigins,
     credentials: true,
   }));
+  app.use("*", compress());
 
   app.onError(errorHandler);
 
@@ -112,6 +115,7 @@ export function createApp() {
   app.route("/admin", admin);
   app.route("/ai", aiRoutes);
   app.route("/quality", qualityRoute);
+  app.route("/upload", uploadRoute);
 
   return app;
 }

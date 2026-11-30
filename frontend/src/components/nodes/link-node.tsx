@@ -24,7 +24,7 @@ export function LinkNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   }, [id, keyPoints.length, updateNodeInternals]);
 
   return (
-    <NodeShell id={id} kind={data.kind} selected={selected}>
+    <NodeShell id={id} kind={data.kind} selected={selected} locked={data.locked}>
       <div className="url-node-card">
         {data.thumbnailUrl && (
           <div className="url-node-thumbnail">

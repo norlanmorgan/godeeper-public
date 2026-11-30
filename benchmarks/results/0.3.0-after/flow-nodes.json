@@ -1,0 +1,9 @@
+{
+  "suite": "flow-nodes",
+  "label": "0.3.0-after",
+  "recordedAt": "2026-11-29T16:34:03.639Z",
+  "count": 1000,
+  "identityRetention": 0.999,
+  "retainedNodes": 999,
+  "buildMsMedian": 0.14
+}

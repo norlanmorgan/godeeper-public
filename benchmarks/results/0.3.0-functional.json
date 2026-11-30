@@ -1,0 +1,40 @@
+{
+  "label": "0.3.0-after",
+  "recordedAt": "2026-11-29T16:40:00.000Z",
+  "frontend": {
+    "command": "npx vitest run --reporter=dot",
+    "files": 44,
+    "tests": 299,
+    "passed": 299,
+    "failed": 0,
+    "durationMs": 145560,
+    "typecheck": "pass",
+    "build": "pass"
+  },
+  "backend": {
+    "unitContract": {
+      "command": "npx vitest run tests/unit tests/contract --exclude **/prompt-resolver.test.ts",
+      "files": 18,
+      "tests": 104,
+      "passed": 104,
+      "failed": 0,
+      "durationMs": 24540,
+      "typecheck": "pass"
+    },
+    "integration": {
+      "command": "npx vitest run",
+      "files": 38,
+      "skippedFiles": 1,
+      "tests": 183,
+      "passed": 183,
+      "skipped": 4,
+      "failed": 0,
+      "durationMs": 67010,
+      "database": "local Supabase on 127.0.0.1:50061"
+    }
+  },
+  "notes": [
+    "Functional counts include the new layout-delta, node-body, overlap-equivalence, SSE and layout-snapshot tests.",
+    "Performance numbers are in benchmarks/results/0.3.0-after.json."
+  ]
+}

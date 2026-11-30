@@ -1,0 +1,22 @@
+{
+  "suite": "query-count",
+  "label": "0.2.1-baseline",
+  "recordedAt": "2026-11-29T16:03:37.062Z",
+  "upserts": 100,
+  "delta": {
+    "insert": 100,
+    "delete": 0,
+    "values": 100,
+    "onConflict": 100,
+    "where": 0
+  },
+  "replace": {
+    "insert": 100,
+    "delete": 1,
+    "values": 100,
+    "onConflict": 100,
+    "where": 1
+  },
+  "totalStatementsDelta": 100,
+  "totalStatementsReplace": 101
+}

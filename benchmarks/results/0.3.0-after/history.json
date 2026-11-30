@@ -1,0 +1,10 @@
+{
+  "suite": "history",
+  "label": "0.3.0-after",
+  "recordedAt": "2026-11-29T16:34:14.548Z",
+  "nodes": 1000,
+  "edges": 999,
+  "pushMsMedian": 0.074,
+  "heapDeltaBytes": 25464,
+  "canUndo": true
+}
