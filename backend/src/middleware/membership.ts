@@ -5,7 +5,7 @@ import { eq, and, sql, inArray, gte, isNull } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { estimateHostedAiCostUsd } from "../lib/pricing";
 import { normalizePlanLimits, type PlanLimits } from "../lib/plan-limits";
-import { capabilitiesFor, type CapabilityId } from "../lib/capabilities";
+import { capabilitiesFor, hasCapability, type CapabilityId } from "../lib/capabilities";
 
 async function getLimits(membership: string): Promise<PlanLimits> {
   const [row] = await db.select().from(plans).where(eq(plans.name, membership)).limit(1);
@@ -170,13 +170,23 @@ function today(): string {
 
 export async function checkCanvasLimit(c: Context, next: Next) {
   const user = c.get("user");
-  const limit = await getEffectiveLimits(user.membership);
-
   const [result] = await db.select({ count: sql<number>`count(*)` })
     .from(canvases)
     .where(and(eq(canvases.userId, user.id), isNull(canvases.deletedAt)));
+  const existing = Number(result.count);
 
-  if (Number(result.count) >= limit.canvases) {
+  // 多画布是 Pro 能力：免费/社区版只能有一张云画布。
+  // 先按能力拒绝，再按 plans 表额度兜底，避免「声明了能力却从不校验」。
+  if (existing >= 1 && !hasCapability(user.membership, "canvas.cloud.multi")) {
+    return c.json({
+      error: "Requires capability: canvas.cloud.multi",
+      code: "CAPABILITY_REQUIRED",
+      capability: "canvas.cloud.multi",
+    }, 403);
+  }
+
+  const limit = await getEffectiveLimits(user.membership);
+  if (existing >= limit.canvases) {
     return c.json({ error: `Canvas limit reached (${limit.canvases})` }, 403);
   }
   await next();

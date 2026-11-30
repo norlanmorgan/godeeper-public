@@ -62,6 +62,10 @@ export function LeftSidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const authUserIdRef = useRef<string | null | undefined>(undefined);
   const canRestore = mounted && hasCapability(getUser(), "canvas.restore");
+  // 单画布边界：免费用户已有一张云画布、或本地模式已有画布时，不再展示“新建画布”。
+  const canCreateCanvas = !mounted || (isAuthenticated()
+    ? hasCapability(getUser(), "canvas.cloud.multi") || cloudCanvases.length === 0
+    : Object.keys(canvases).length === 0);
 
   useEffect(() => {
     const loadCloudCanvases = () => {
@@ -196,10 +200,12 @@ export function LeftSidebar() {
             </button>
           ) : (
             <>
-              <button className="new-canvas" onClick={createNewCanvas}>
-                <Plus size={14} />
-                {t("newCanvas").replace("+ ", "")}
-              </button>
+              {canCreateCanvas && (
+                <button className="new-canvas" onClick={createNewCanvas}>
+                  <Plus size={14} />
+                  {t("newCanvas").replace("+ ", "")}
+                </button>
+              )}
               <button
                 className="side-collapse"
                 onClick={() => setCollapsed(true)}
