@@ -31,6 +31,7 @@ Fill in:
 | `DATABASE_URL` | Postgres connection string |
 | `SUPABASE_URL` | Supabase API URL |
 | `SUPABASE_SECRET_KEY` | Service-role key, server-only |
+| `SUPABASE_STORAGE_BUCKET` | Optional, default `godeeper-images`; created as a private bucket on first image upload |
 | `ENCRYPTION_KEY` | 32-byte hex key for encrypting user API keys |
 | `ADMIN_EMAILS` | Comma-separated admin emails |
 | `CORS_ORIGINS` | Frontend origin(s), comma-separated |
