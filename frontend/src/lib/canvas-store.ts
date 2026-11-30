@@ -2158,6 +2158,18 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
   },
   createNewCanvas: async () => {
     const state = get();
+    const canUseMulti = isAuthenticated() && hasCapability(getUser(), "canvas.cloud.multi");
+    const denyMultiCanvas = () => {
+      toast.error(t("canvasLimitReached", state.language), {
+        description: t("canvasLimitHint", state.language),
+      });
+    };
+
+    // 单画布边界：本地（未登录）模式同样只保留一张画布，已有画布时不再新建。
+    if (!isAuthenticated() && Object.keys(state.canvases).length > 0) {
+      denyMultiCanvas();
+      return;
+    }
 
     // Save current canvas
     const currentSeed = toCanvasStateSnapshot(state);
@@ -2176,6 +2188,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
           const title = (row.title ?? "").trim();
           if (title) usedNames.add(title);
         });
+        // 多画布是 Pro 能力：免费用户已有云画布时直接拦下，避免只靠后端 403。
+        if (!canUseMulti && rows.length > 0) {
+          denyMultiCanvas();
+          return;
+        }
       } catch {
         /* 列表取不到时仍按本地名单去重 */
       }
@@ -2192,9 +2209,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
         const row = await api.createCanvas(canvasTitle);
         newId = row.id;
       } catch (err) {
-        // 云端创建失败（常见是配额 403）时必须停下来：继续生成本地画布会伪装成“已保存”，刷新后内容丢失。
+        // 云端创建失败（常见是配额或能力 403）时必须停下来：继续生成本地画布会伪装成“已保存”，刷新后内容丢失。
         const message = err instanceof Error ? err.message : "";
-        const limitReached = /limit/i.test(message);
+        const limitReached = (err instanceof APIError && err.code === "CAPABILITY_REQUIRED") || /limit/i.test(message);
         toast.error(t(limitReached ? "canvasLimitReached" : "canvasCreateFailed", state.language), {
           description: t(limitReached ? "canvasLimitHint" : "canvasCreateFailedHint", state.language),
         });

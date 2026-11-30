@@ -2,13 +2,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 
+const authState = vi.hoisted(() => ({ membership: "free" }));
+
 vi.mock("../../src/middleware/auth", () => ({
   authMiddleware: async (c: any, next: any) => {
     c.set("user", {
       id: "30000000-0000-4000-8000-000000000003",
       email: "plan-unit@godeeper.local",
       display_name: null,
-      membership: "free",
+      membership: authState.membership,
       api_key_enc: null,
       api_provider: null,
     });
@@ -59,6 +61,9 @@ describe("free plan limits and plan snapshot", () => {
   it("blocks a second cloud canvas for a free user", async () => {
     const res = await app.request("/canvas", post({ title: "second-canvas" }));
     expect(res.status).toBe(403);
+    const body = await res.json() as any;
+    expect(body.code).toBe("CAPABILITY_REQUIRED");
+    expect(body.capability).toBe("canvas.cloud.multi");
   });
 
   it("does not enforce a node count limit for free users", async () => {
@@ -165,7 +170,7 @@ describe("free plan limits and plan snapshot", () => {
     await db.update(users).set({ apiKeyEnc: null }).where(eq(users.id, USER_ID));
   });
 
-  it("uses the free plan row from the plans table", async () => {
+  it("exposes plan row limits but keeps a single cloud canvas for free users", async () => {
     const [freePlan] = await db.select().from(plans).where(eq(plans.name, "free"));
     if (!freePlan) throw new Error("free plan missing; run backend/scripts/seed-plans.mjs first");
 
@@ -189,14 +194,49 @@ describe("free plan limits and plan snapshot", () => {
       expect(snapshot.limits.nodesPerCanvas).toBeNull();
       expect(snapshot.limits.aiTasksPerDay).toBe(10);
 
+      // 免费用户缺少 canvas.cloud.multi：即使把套餐额度调到 2，第二张云画布也必须被能力拒绝。
       const first = await app.request("/canvas", post({ title: "configured-canvas-1" }));
       expect(first.status).toBe(201);
       const second = await app.request("/canvas", post({ title: "configured-canvas-2" }));
-      expect(second.status).toBe(201);
-      const third = await app.request("/canvas", post({ title: "configured-canvas-3" }));
-      expect(third.status).toBe(403);
+      expect(second.status).toBe(403);
+      const secondBody = await second.json() as any;
+      expect(secondBody.code).toBe("CAPABILITY_REQUIRED");
+      expect(secondBody.capability).toBe("canvas.cloud.multi");
     } finally {
       await db.update(plans).set(original).where(eq(plans.id, freePlan.id));
+    }
+  });
+
+  it("still applies the plan canvas quota to paid memberships", async () => {
+    const [proPlan] = await db.select().from(plans).where(eq(plans.name, "pro"));
+    if (!proPlan) throw new Error("pro plan missing; run backend/scripts/seed-plans.mjs first");
+
+    const original = {
+      canvasesLimit: proPlan.canvasesLimit,
+      nodesPerCanvas: proPlan.nodesPerCanvas,
+      aiTasksPerDay: proPlan.aiTasksPerDay,
+      isUnlimited: proPlan.isUnlimited,
+    };
+
+    try {
+      authState.membership = "pro";
+      await db.update(plans)
+        .set({ canvasesLimit: 2, nodesPerCanvas: -1, aiTasksPerDay: 10, isUnlimited: false })
+        .where(eq(plans.id, proPlan.id));
+      await db.delete(canvases).where(eq(canvases.userId, USER_ID));
+
+      const first = await app.request("/canvas", post({ title: "pro-canvas-1" }));
+      expect(first.status).toBe(201);
+      const second = await app.request("/canvas", post({ title: "pro-canvas-2" }));
+      expect(second.status).toBe(201);
+      const third = await app.request("/canvas", post({ title: "pro-canvas-3" }));
+      expect(third.status).toBe(403);
+      const thirdBody = await third.json() as any;
+      expect(thirdBody.error).toContain("Canvas limit reached");
+    } finally {
+      authState.membership = "free";
+      await db.update(plans).set(original).where(eq(plans.id, proPlan.id));
+      await db.delete(canvases).where(eq(canvases.userId, USER_ID));
     }
   });
 });
