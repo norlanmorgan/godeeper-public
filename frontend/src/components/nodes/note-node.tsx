@@ -266,6 +266,7 @@ export function NoteNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   };
 
   const handleEditKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>, page: NotePage) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       cancelEdit();

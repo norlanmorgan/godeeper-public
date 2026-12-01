@@ -9170,3 +9170,14 @@ input:focus-visible {
   line-height: 1.6;
   opacity: 0.85;
 }
+
+/* 尊重系统“减少动画”设置：画布与卡片的过渡/动画压到几乎不可见 */
+@media (prefers-reduced-motion: reduce) {
+  .canvas-viewport *,
+  .react-flow__node,
+  .react-flow__edge path {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

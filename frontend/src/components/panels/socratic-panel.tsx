@@ -102,6 +102,7 @@ export function SocraticPanel() {
         rows={5}
         disabled={socraticLoading || !hasQuestion}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
             event.preventDefault();
             handleSubmit();

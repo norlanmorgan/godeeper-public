@@ -50,6 +50,7 @@ export function GroupFrameNode({ data }: NodeProps<GoDeeperFlowNode>) {
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commit}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === "Enter") commit();
               if (event.key === "Escape") setEditing(false);
             }}

@@ -62,6 +62,7 @@ export function useNodeEdit({ nodeId, title, body }: UseNodeEditOptions) {
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       handleSave();

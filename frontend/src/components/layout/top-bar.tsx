@@ -212,6 +212,7 @@ export function TopBar({ onHelp }: TopBarProps) {
               onChange={(event) => setDraftName(event.target.value)}
               onBlur={commitRename}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "Enter") commitRename();
                 if (event.key === "Escape") {
                   setDraftName(canvasName);
@@ -279,6 +280,7 @@ export function TopBar({ onHelp }: TopBarProps) {
                 setSearchPanelOpen(true);
               }}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   runSearch();
@@ -380,6 +382,7 @@ export function TopBar({ onHelp }: TopBarProps) {
               value={search}
               onChange={(event) => { setSearch(event.target.value); setSearchIndex(0); }}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   runSearch();
