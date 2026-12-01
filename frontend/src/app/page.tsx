@@ -245,8 +245,10 @@ function WorkspacePage() {
     const saved = loadCanvasViewport(activeCanvasId);
     if (saved) {
       reactFlow.setViewport(saved);
+      setOverviewMode(saved.zoom < 0.38);
       return;
     }
+    setOverviewMode(false);
     const timer = window.setTimeout(() => {
       reactFlow.fitView({ padding: 0.12, maxZoom: 1 });
     }, 80);
