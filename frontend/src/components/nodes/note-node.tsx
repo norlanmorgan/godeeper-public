@@ -266,6 +266,7 @@ export function NoteNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   };
 
   const handleEditKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>, page: NotePage) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       cancelEdit();
@@ -281,7 +282,7 @@ export function NoteNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   }, [activePageData]);
 
   return (
-    <NodeShell id={id} kind={data.kind} selected={selected} locked={data.locked}>
+    <NodeShell id={id} kind={data.kind} selected={selected} locked={data.locked} bodyLoading={data.bodyLoaded === false} bodyTruncated={data.bodyTruncated === true}>
       <div className={`note-card ${pages.length === 0 ? "note-card--empty" : ""}`}>
         <aside className="note-card-left">
           <div className="note-card-left-head">

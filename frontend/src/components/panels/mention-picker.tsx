@@ -183,6 +183,7 @@ export function MentionPickerHost() {
       setHighlight((current) => Math.max(current - 1, 0));
       return;
     }
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
       const item = items[highlight];

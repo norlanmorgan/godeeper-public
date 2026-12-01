@@ -357,6 +357,8 @@ const strings = {
   mentionBacklinksEmpty: { zh: "还没有卡片引用它", en: "No backlinks yet" },
   mentionUpgrade: { zh: "升级 Pro 可查看其他画布的引用", en: "Upgrade to Pro to see references from other canvases" },
   proFeatureRequired: { zh: "该功能需要 Pro", en: "This feature requires Pro" },
+  bodyLoading: { zh: "正在加载全文…", en: "Loading full text…" },
+  bodyTruncatedHint: { zh: "内容过长，已截断", en: "Content truncated" },
   socraticProRequired: { zh: "苏格拉底追问是 Pro 功能", en: "Socratic questioning is a Pro feature" },
   organizeProRequired: { zh: "AI 整理报告是 Pro 功能", en: "AI report organization is a Pro feature" },
   guideProRequired: { zh: "引导探索是 Pro 功能", en: "Guided exploration is a Pro feature" },

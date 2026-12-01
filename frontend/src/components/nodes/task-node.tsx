@@ -183,6 +183,8 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    // 中文输入法确认候选词时也会触发 Enter，不能当成提交。
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       handleSavePrompt();
       return;
@@ -201,7 +203,7 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   const currentModel = data.metaLeft || defaultModel || t("selectModel");
 
   return (
-    <NodeShell id={id} kind={isInspiration ? "inspire" : data.kind} selected={selected} locked={data.locked}>
+    <NodeShell id={id} kind={isInspiration ? "inspire" : data.kind} selected={selected} locked={data.locked} bodyLoading={data.bodyLoaded === false} bodyTruncated={data.bodyTruncated === true}>
       <div className="node-inner">
         <div className="task-header">
           <span className="node-chip">{nodeLabel}</span>
@@ -215,6 +217,7 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
             onChange={(e) => setEditTitle(e.target.value)}
             onMouseDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter") {
                 if (editTitle.trim() !== data.title) {
                   pushHistory();

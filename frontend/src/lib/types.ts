@@ -102,6 +102,8 @@ export interface GoDeeperNodeData extends Record<string, unknown> {
   bodyPreview?: string;
   /** 正文是否已经从服务端取回；false 时 body 只是预览 */
   bodyLoaded?: boolean;
+  /** 正文超过服务端预算被截断，界面需要提示 */
+  bodyTruncated?: boolean;
   /** 流式运行中的临时文本；完成后清空并写入正式结果 */
   streamText?: string;
   width?: number;

@@ -123,8 +123,8 @@ canvas.get("/:id/node-bodies", async (c) => {
     .filter(Boolean)
     .slice(0, 50);
   const user = c.get("user");
-  const bodies = await canvasService.getNodeBodies(id, user.id, ids);
-  return c.json({ bodies });
+  const result = await canvasService.getNodeBodies(id, user.id, ids);
+  return c.json(result);
 });
 
 canvas.delete("/:id", async (c) => {

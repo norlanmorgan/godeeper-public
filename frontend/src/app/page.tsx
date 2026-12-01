@@ -31,6 +31,9 @@ import { buildFlowNodes } from "@/lib/flow-nodes";
 import { Icons } from "@/components/icons";
 import { useCanvasStore } from "@/lib/canvas-store";
 import { getUser } from "@/lib/auth";
+import { loadCanvasViewport, saveCanvasViewport } from "@/lib/canvas-viewport";
+import { motionDuration } from "@/lib/motion";
+import { CanvasOverviewContext } from "@/lib/canvas-overview";
 import { hasCapability } from "@/lib/capabilities";
 import { BASE_NODE_WIDTH, WIDTH_BY_KIND } from "@/data/node-defaults";
 import { NODE_HEIGHT_BY_KIND } from "@/data/layout-constants";
@@ -189,6 +192,11 @@ function WorkspacePage() {
   const reactFlow = useReactFlow();
   const nodesInitialized = useNodesInitialized();
   const didInitialFit = useRef(false);
+  const activeCanvasId = useCanvasStore((s) => s.activeCanvasId);
+  const lastCanvasIdRef = useRef(activeCanvasId);
+  const dragStartPositions = useRef(new Map<string, { x: number; y: number }>());
+  const dragActiveRef = useRef(false);
+  const [overviewMode, setOverviewMode] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const language = useCanvasStore((s) => s.language);
   const [shortcutMap, setShortcutMap] = useState(getShortcuts);
@@ -230,12 +238,48 @@ function WorkspacePage() {
     return () => window.clearTimeout(timer);
   }, [nodes.length, reactFlow]);
 
+  // 切换画布时恢复上次镜头；没有记录就做一次适配。
+  useEffect(() => {
+    if (lastCanvasIdRef.current === activeCanvasId) return;
+    lastCanvasIdRef.current = activeCanvasId;
+    const saved = loadCanvasViewport(activeCanvasId);
+    if (saved) {
+      reactFlow.setViewport(saved);
+      setOverviewMode(saved.zoom < 0.38);
+      return;
+    }
+    setOverviewMode(false);
+    const timer = window.setTimeout(() => {
+      reactFlow.fitView({ padding: 0.12, maxZoom: 1 });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [activeCanvasId, reactFlow]);
+
+  // 拖拽中按 Esc 回到起点；窗口失焦/触摸被系统打断时保持当前位置。
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !dragActiveRef.current) return;
+      const starts = dragStartPositions.current;
+      if (starts.size === 0) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      reactFlow.setNodes(reactFlow.getNodes().map((node) => {
+        const start = starts.get(node.id);
+        return start ? { ...node, position: start } : node;
+      }));
+      dragActiveRef.current = false;
+      dragStartPositions.current = new Map();
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [reactFlow]);
+
   // 自动布局只改坐标，如果不重新 fitView，节点会被排到视野外，用户以为卡片消失了。
   const layoutVersion = useCanvasStore((state) => state.layoutVersion);
   useEffect(() => {
     if (layoutVersion === 0) return;
     const timer = setTimeout(() => {
-      reactFlow.fitView({ padding: 0.15, duration: 300, minZoom: 0.45 });
+      reactFlow.fitView({ padding: 0.15, duration: motionDuration(300), minZoom: 0.45 });
     }, 380);
     return () => clearTimeout(timer);
   }, [layoutVersion, reactFlow]);
@@ -876,12 +920,13 @@ function WorkspacePage() {
           )}
 
           <div
-            className={`canvas-viewport flow-shell${isLayoutAnimating ? " layout-animating" : ""}${dragActive ? " drag-active" : ""}`}
+            className={`canvas-viewport flow-shell${isLayoutAnimating ? " layout-animating" : ""}${dragActive ? " drag-active" : ""}${overviewMode ? " canvas-overview" : ""}`}
             onDragEnter={handleDragEnter}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
           >
+          <CanvasOverviewContext.Provider value={overviewMode}>
           <ReactFlow
             nodes={flowNodes}
             edges={flowEdges}
@@ -917,6 +962,32 @@ function WorkspacePage() {
               setEdgeContextMenu(null);
               setPaneContextMenu(null);
               handleNodeContextMenu(event, node);
+            }}
+            onNodeDragStart={(_, node, draggedNodes) => {
+              dragActiveRef.current = true;
+              const list = draggedNodes.length > 0 ? draggedNodes : [node];
+              dragStartPositions.current = new Map(
+                list.map((item) => [item.id, { ...item.position }]),
+              );
+            }}
+            onNodeDragStop={() => {
+              dragActiveRef.current = false;
+              dragStartPositions.current = new Map();
+            }}
+            onSelectionDragStart={(_, draggedNodes) => {
+              dragActiveRef.current = true;
+              dragStartPositions.current = new Map(
+                draggedNodes.map((item) => [item.id, { ...item.position }]),
+              );
+            }}
+            onSelectionDragStop={() => {
+              dragActiveRef.current = false;
+              dragStartPositions.current = new Map();
+            }}
+            onMoveEnd={(_, viewport) => {
+              // 缩得太小时进入概览：正文只保留短预览，减少渲染与绘制。
+              setOverviewMode(viewport.zoom < 0.38);
+              saveCanvasViewport(activeCanvasId, viewport);
             }}
             onEdgeContextMenu={(event, edge) => {
               if (socraticActive) return;
@@ -977,6 +1048,7 @@ function WorkspacePage() {
               />
             ) : null}
           </ReactFlow>
+          </CanvasOverviewContext.Provider>
           {!socraticActive && (
             <div
               ref={inspireEntryRef}

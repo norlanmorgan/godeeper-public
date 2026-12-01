@@ -414,11 +414,15 @@ class APIService {
     });
   }
 
-  async getNodeBodies(id: string, ids: string[]) {
-    if (ids.length === 0) return {} as Record<string, string>;
-    return this.request<{ bodies: Record<string, string> }>(
+  async getNodeBodies(id: string, ids: string[], options?: { signal?: AbortSignal }) {
+    if (ids.length === 0) return { bodies: {} as Record<string, string>, truncated: [] as string[] };
+    return this.request<{ bodies: Record<string, string>; truncated?: string[] }>(
       `/canvas/${id}/node-bodies?ids=${encodeURIComponent(ids.join(','))}`,
-    ).then((result) => result.bodies);
+      { signal: options?.signal },
+    ).then((result) => ({
+      bodies: result.bodies ?? {},
+      truncated: result.truncated ?? [],
+    }));
   }
 
   async getPublicCanvas(id: string) {

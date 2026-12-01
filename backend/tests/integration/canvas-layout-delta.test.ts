@@ -83,7 +83,8 @@ describe("canvas layout delta and node bodies", () => {
   it("returns node bodies in a bounded batch", async () => {
     const response = await app.request(`/canvas/${canvasId}/node-bodies?ids=layout-node-a`);
     expect(response.status).toBe(200);
-    const body = await response.json() as { bodies: Record<string, string> };
+    const body = await response.json() as { bodies: Record<string, string>; truncated: string[] };
     expect(body.bodies["layout-node-a"]).toContain("full body");
+    expect(Array.isArray(body.truncated)).toBe(true);
   });
 });

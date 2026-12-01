@@ -151,23 +151,40 @@ export async function applySnapshotDelta(
 const BODY_TOTAL_BYTES = 512 * 1024;
 const BODY_ITEM_BYTES = 64 * 1024;
 
+/** 按 UTF-8 字节截断，避免把多字节字符切成乱码。 */
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  let used = 0;
+  let result = "";
+  for (const char of text) {
+    const size = Buffer.byteLength(char, "utf8");
+    if (used + size > maxBytes) break;
+    used += size;
+    result += char;
+  }
+  return `${result}\n…`;
+}
+
 /** 按 id 批量取正文，限制条数与总字节，避免一次拉回整张画布。 */
 export async function getNodeBodies(canvasId: string, userId: string, ids: string[]) {
-  if (ids.length === 0) return {};
+  if (ids.length === 0) return { bodies: {}, truncated: [] as string[] };
   const rows = await db.select({ id: nodes.id, body: nodes.body })
     .from(nodes)
     .where(and(eq(nodes.canvasId, canvasId), eq(nodes.userId, userId), inArray(nodes.id, ids)))
     .limit(50);
-  const result: Record<string, string> = {};
+  const bodies: Record<string, string> = {};
+  const truncated: string[] = [];
   let total = 0;
   for (const row of rows) {
-    let body = row.body ?? "";
-    if (body.length > BODY_ITEM_BYTES) body = `${body.slice(0, BODY_ITEM_BYTES)}\n…`;
-    if (total + body.length > BODY_TOTAL_BYTES) break;
-    total += body.length;
-    result[row.id] = body;
+    const raw = row.body ?? "";
+    const body = truncateUtf8(raw, BODY_ITEM_BYTES - 4);
+    if (body !== raw) truncated.push(row.id);
+    const size = Buffer.byteLength(body, "utf8");
+    if (total + size > BODY_TOTAL_BYTES) break;
+    total += size;
+    bodies[row.id] = body;
   }
-  return result;
+  return { bodies, truncated };
 }
 
 export async function updateCanvas(

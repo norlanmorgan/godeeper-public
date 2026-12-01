@@ -134,6 +134,7 @@ export function CatalogList({ nodeId, catalog, label }: CatalogListProps) {
   };
 
   const handleEditorKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       setEditingIndex(null);
@@ -351,6 +352,7 @@ export function CatalogList({ nodeId, catalog, label }: CatalogListProps) {
                 maxLength={40}
                 onChange={(event) => setDraftDirection(event.target.value)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === "Enter") {
                     event.preventDefault();
                     addDirection();
