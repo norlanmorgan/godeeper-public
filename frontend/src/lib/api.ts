@@ -398,17 +398,19 @@ class APIService {
     return this.request<any>(`/canvas/${id}`);
   }
 
-  async saveSnapshot(id: string, snapshot: unknown) {
+  async saveSnapshot(id: string, snapshot: unknown, options?: { keepalive?: boolean }) {
     return this.request<{ ok: boolean; version?: number }>(`/canvas/${id}/snapshot`, {
       method: 'PUT',
       body: JSON.stringify(snapshot),
+      keepalive: options?.keepalive,
     });
   }
 
-  async saveLayoutDelta(id: string, delta: LayoutDeltaPayload) {
+  async saveLayoutDelta(id: string, delta: LayoutDeltaPayload, options?: { keepalive?: boolean }) {
     return this.request<{ ok: boolean; version: number }>(`/canvas/${id}/layout`, {
       method: 'PATCH',
       body: JSON.stringify(delta),
+      keepalive: options?.keepalive,
     });
   }
 
@@ -461,13 +463,14 @@ class APIService {
   }
 
   // Node
-  async syncNodes(canvasId: string, upserts: any[], deletes: string[], replace = false) {
+  async syncNodes(canvasId: string, upserts: any[], deletes: string[], replace = false, options?: { keepalive?: boolean }) {
     const body = replace
       ? { canvasId, upserts, deletes, replace }
       : { canvasId, upserts, deletes };
     return this.request<{ ok: boolean }>('/node/sync', {
       method: 'POST',
       body: JSON.stringify(body),
+      keepalive: options?.keepalive,
     });
   }
 

@@ -30,8 +30,7 @@ import { buildGroupFrames } from "@/lib/canvas-groups";
 import { buildFlowNodes } from "@/lib/flow-nodes";
 import { Icons } from "@/components/icons";
 import { useCanvasStore } from "@/lib/canvas-store";
-import { toCanvasStateSnapshot } from "@/lib/canvas-store";
-import { isAuthenticated, getUser } from "@/lib/auth";
+import { getUser } from "@/lib/auth";
 import { hasCapability } from "@/lib/capabilities";
 import { BASE_NODE_WIDTH, WIDTH_BY_KIND } from "@/data/node-defaults";
 import { NODE_HEIGHT_BY_KIND } from "@/data/layout-constants";
@@ -287,36 +286,26 @@ function WorkspacePage() {
     return () => window.removeEventListener("keydown", handler, true);
   }, []);
 
-  // Auto-save canvas with debounce
+  // 自动保存：防抖、失败重试与状态切换都在 store 里，页面只负责通知「有变化」。
   useEffect(() => {
-    const state = useCanvasStore.getState();
-    // 流式 token 会高频更新节点；等任务结束后再进入自动保存，避免每 80ms 触发一次保存。
-    if (state.saveState === "Streaming") return;
-    state.setSaveState?.("Unsaved");
-    const timer = setTimeout(() => {
-      const s = useCanvasStore.getState();
-      s.setSaveState("Saving");
-      const canvasId = s.activeCanvasId;
-
-      // Auto-name: if still default, try first node title
-      if (s.canvasName === "Untitled Canvas" && s.nodes.length > 0) {
-        const firstTitle = s.nodes[0].data.title?.trim();
-        if (firstTitle && firstTitle !== "Untitled" && firstTitle !== "新想法" && firstTitle !== "New idea") {
-          useCanvasStore.setState({ canvasName: firstTitle });
-        }
-      }
-
-      // 复用 store 的完整快照，避免遗漏 groups / concepts / guideMode 等字段。
-      const currentSeed = toCanvasStateSnapshot(useCanvasStore.getState());
-      useCanvasStore.setState({
-        canvases: { ...s.canvases, [canvasId]: currentSeed },
-        // 未登录时 saveCurrentCanvas 会直接跳过，不能显示成「已保存」
-        saveState: isAuthenticated() ? "Saved" : "Unsaved",
-      });
-      s.saveCurrentCanvas();
-    }, 2000);
-    return () => clearTimeout(timer);
+    useCanvasStore.getState().scheduleSave();
   }, [nodes, edges]);
+
+  // 页面隐藏或关闭时立即保存；keepalive 让请求有机会在卸载后继续完成。
+  useEffect(() => {
+    const flush = () => {
+      void useCanvasStore.getState().flushSave({ keepalive: true });
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) flush();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, []);
 
   const {
     contextMenu,

@@ -1,0 +1,4 @@
+本目录存放当前任务的工作副本（TASK_SPEC / IMPLEMENTATION_PLAN / PLAN_REVIEW / TASK_BREAKDOWN / FINAL_REPORT）。
+
+- 任务完成后归档到私有仓的 `workflow/archive/`，本仓不保留归档。
+- 涉及商业、计费、内部决策的任务，过程文档不进本仓。

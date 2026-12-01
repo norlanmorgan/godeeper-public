@@ -1051,6 +1051,10 @@ interface CanvasStore {
   exportOpen: boolean;
   setExportOpen: (value: boolean) => void;
   saveCurrentCanvas: () => Promise<void>;
+  /** 有改动时调用：2 秒防抖后保存。 */
+  scheduleSave: () => void;
+  /** 立即保存；页面隐藏/关闭时传 keepalive。 */
+  flushSave: (options?: SaveOptions) => Promise<void>;
   ensureNodeBody: (nodeId: string) => void;
   migrateLegacyImages: () => Promise<void>;
   deleteCanvas: (canvasId: string) => Promise<void>;
@@ -1072,6 +1076,33 @@ let saveBaseline: SavedBaseline | null = null;
 /** 切换/恢复画布后需要重新建立保存基线。 */
 export function resetSaveBaseline(): void {
   saveBaseline = null;
+}
+
+export interface SaveOptions {
+  /** 页面隐藏/关闭时使用，允许请求在页面卸载后继续。 */
+  keepalive?: boolean;
+}
+
+const SAVE_DEBOUNCE_MS = 2000;
+const SAVE_RETRY_DELAYS = [2000, 5000, 15000];
+
+let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let saveRetryAttempt = 0;
+let savePending = false;
+let saveInFlight: Promise<void> | null = null;
+let saveRunAfterFlight = false;
+
+/** 退出登录/切换账号时清空调度状态，避免把旧画布写回去。 */
+export function resetSaveScheduler(): void {
+  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+  if (saveRetryTimer) clearTimeout(saveRetryTimer);
+  saveDebounceTimer = null;
+  saveRetryTimer = null;
+  saveRetryAttempt = 0;
+  savePending = false;
+  saveInFlight = null;
+  saveRunAfterFlight = false;
 }
 
 // 分层加载：只对真正挂载（可见）的卡片按批取正文。
@@ -1172,6 +1203,216 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
         description: message ? aiErrorMessage(message, language) : t("unknownError", language),
       });
     }
+  };
+
+  const isCloudCanvas = (canvasId: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(canvasId);
+
+  /** 更新本地 canvases 映射，并补上默认画布标题。 */
+  const prepareLocalSnapshot = () => {
+    const state = get();
+    if (state.canvasName === "Untitled Canvas" && state.nodes.length > 0) {
+      const firstTitle = state.nodes[0].data.title?.trim();
+      if (firstTitle && firstTitle !== "Untitled" && firstTitle !== "新想法" && firstTitle !== "New idea") {
+        set({ canvasName: firstTitle });
+      }
+    }
+    const latest = get();
+    set({ canvases: { ...latest.canvases, [latest.activeCanvasId]: toCanvasStateSnapshot(latest) } });
+  };
+
+  /**
+   * 真正发保存请求；失败会抛错，由调度器决定状态与重试。
+   * keepalive 时两个请求并发发出：页面卸载后 JS 可能不再继续，串行会丢掉第二个。
+   */
+  const persistCanvas = async (options?: SaveOptions) => {
+    const state = get();
+    if (!isAuthenticated()) return;
+    if (!isCloudCanvas(state.activeCanvasId)) return;
+
+    const layout = toCanvasLayoutSnapshot(state);
+    const layoutNodes = layout.nodes as unknown as Array<Record<string, unknown> & { id: string }>;
+    const layoutEdges = layout.edges as unknown as Array<Record<string, unknown> & { id: string }>;
+    const nodeJson = new Map<string, string>(
+      layoutNodes.map((node) => [node.id, JSON.stringify(node)]),
+    );
+    const edgeJson = new Map<string, string>(
+      layoutEdges.map((edge) => [edge.id, JSON.stringify(edge)]),
+    );
+    const baseline = saveBaseline?.canvasId === state.activeCanvasId ? saveBaseline : null;
+
+    const currentBodies = new Map<string, string>();
+    const bodyUpserts: Array<{ id: string; kind: string; title: string; body: string }> = [];
+    for (const node of state.nodes) {
+      // 尚未取回正文时不要用预览覆盖服务端正文。
+      if (node.data.bodyLoaded === false) continue;
+      const body = node.data.body ?? "";
+      currentBodies.set(node.id, body);
+      if (!baseline || baseline.bodies.get(node.id) !== body) {
+        bodyUpserts.push({ id: node.id, kind: node.data.kind, title: node.data.title, body });
+      }
+    }
+    const deletedIds = baseline
+      ? [...baseline.nodeJson.keys()].filter((id) => !nodeJson.has(id))
+      : [];
+    const keepalive = options?.keepalive;
+
+    const writeBodies = async () => {
+      if (bodyUpserts.length === 0 && deletedIds.length === 0) return;
+      await api.syncNodes(state.activeCanvasId, bodyUpserts, deletedIds, false, { keepalive });
+    };
+
+    let writeLayout: (() => Promise<number>) | null = null;
+    if (!baseline) {
+      writeLayout = async () => {
+        const saved = await api.saveSnapshot(state.activeCanvasId, layout, { keepalive });
+        return saved.version ?? 0;
+      };
+    } else {
+      const nodeUpserts = layoutNodes.filter(
+        (node) => baseline.nodeJson.get(node.id) !== nodeJson.get(node.id),
+      );
+      const edgeUpserts = layoutEdges.filter(
+        (edge) => baseline.edgeJson.get(edge.id) !== edgeJson.get(edge.id),
+      );
+      const edgeDeletes = [...baseline.edgeJson.keys()].filter((id) => !edgeJson.has(id));
+      const metaChanged =
+        JSON.stringify(baseline.layout.groups ?? []) !== JSON.stringify(layout.groups ?? []) ||
+        JSON.stringify(baseline.layout.concepts ?? []) !== JSON.stringify(layout.concepts ?? []) ||
+        baseline.layout.canvasName !== layout.canvasName ||
+        baseline.layout.guideMode !== layout.guideMode ||
+        baseline.layout.selectedNodeId !== layout.selectedNodeId;
+
+      if (nodeUpserts.length || deletedIds.length || edgeUpserts.length || edgeDeletes.length || metaChanged) {
+        writeLayout = async () => {
+          try {
+            const saved = await api.saveLayoutDelta(state.activeCanvasId, {
+              baseVersion: baseline.version,
+              nodeUpserts,
+              nodeDeletes: deletedIds,
+              edgeUpserts,
+              edgeDeletes,
+              groups: layout.groups,
+              concepts: layout.concepts,
+              canvasName: layout.canvasName,
+              guideMode: layout.guideMode,
+              selectedNodeId: layout.selectedNodeId,
+            }, { keepalive });
+            return saved.version;
+          } catch (error) {
+            // 多标签页写冲突：退回整包布局保存，随后重建基线。
+            if (!(error instanceof APIError) || error.status !== 409) throw error;
+            const saved = await api.saveSnapshot(state.activeCanvasId, layout, { keepalive });
+            return saved.version ?? baseline.version;
+          }
+        };
+      }
+    }
+
+    let version = baseline?.version ?? 0;
+    if (keepalive) {
+      const tasks: Array<Promise<unknown>> = [writeBodies()];
+      if (writeLayout) {
+        const layoutTask = writeLayout();
+        tasks.push(layoutTask.then((nextVersion) => { version = nextVersion; }));
+      }
+      await Promise.all(tasks);
+    } else {
+      await writeBodies();
+      if (writeLayout) version = await writeLayout();
+    }
+
+    const mergedBodies = new Map(baseline?.bodies ?? []);
+    for (const [id, body] of currentBodies) mergedBodies.set(id, body);
+    for (const id of deletedIds) mergedBodies.delete(id);
+    saveBaseline = {
+      canvasId: state.activeCanvasId,
+      version,
+      layout,
+      nodeJson,
+      edgeJson,
+      bodies: mergedBodies,
+    };
+  };
+
+  const flushSaveNow = async (options?: SaveOptions) => {
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = null;
+    }
+    if (saveInFlight) {
+      saveRunAfterFlight = true;
+      await saveInFlight;
+      return;
+    }
+    if (!savePending) return;
+
+    const state = get();
+    if (!isAuthenticated() || !isCloudCanvas(state.activeCanvasId)) {
+      savePending = false;
+      return;
+    }
+
+    prepareLocalSnapshot();
+    const canvasId = get().activeCanvasId;
+    savePending = false;
+    set({ saveState: "Saving" });
+
+    const run = (async () => {
+      try {
+        await persistCanvas(options);
+        if (get().activeCanvasId !== canvasId) return;
+        saveRetryAttempt = 0;
+        set({ saveState: "Saved" });
+      } catch {
+        if (get().activeCanvasId !== canvasId) return;
+        set({ saveState: "Error" });
+        savePending = true;
+        if (saveRetryAttempt < SAVE_RETRY_DELAYS.length) {
+          const delay = SAVE_RETRY_DELAYS[saveRetryAttempt];
+          saveRetryAttempt += 1;
+          if (saveRetryTimer) clearTimeout(saveRetryTimer);
+          saveRetryTimer = setTimeout(() => {
+            saveRetryTimer = null;
+            if (get().activeCanvasId !== canvasId) return;
+            void flushSaveNow();
+          }, delay);
+        }
+      }
+    })();
+
+    saveInFlight = run;
+    try {
+      await run;
+    } finally {
+      if (saveInFlight === run) saveInFlight = null;
+      if (saveRunAfterFlight) {
+        saveRunAfterFlight = false;
+        if (savePending) await flushSaveNow();
+      }
+    }
+  };
+
+  const scheduleSaveNow = () => {
+    if (get().saveState === "Streaming") return;
+    if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+    if (saveRetryTimer) {
+      clearTimeout(saveRetryTimer);
+      saveRetryTimer = null;
+    }
+    saveRetryAttempt = 0;
+    savePending = true;
+    set({ saveState: "Unsaved" });
+    saveDebounceTimer = setTimeout(() => {
+      saveDebounceTimer = null;
+      const state = get();
+      prepareLocalSnapshot();
+      if (!isAuthenticated() || !isCloudCanvas(state.activeCanvasId)) {
+        savePending = false;
+        set({ saveState: "Unsaved" });
+        return;
+      }
+      void flushSaveNow();
+    }, SAVE_DEBOUNCE_MS);
   };
 
   return ({
@@ -1910,100 +2151,20 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
   setExportOpen: (value) => set({ exportOpen: value }),
   saveCurrentCanvas: async () => {
     const state = get();
-    if (!isAuthenticated()) return;
-    // Skip if canvas ID is local (not a backend UUID)
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(state.activeCanvasId)) return;
-
-    const layout = toCanvasLayoutSnapshot(state);
-    const layoutNodes = layout.nodes as unknown as Array<Record<string, unknown> & { id: string }>;
-    const layoutEdges = layout.edges as unknown as Array<Record<string, unknown> & { id: string }>;
-    const nodeJson = new Map<string, string>(
-      layoutNodes.map((node) => [node.id, JSON.stringify(node)]),
-    );
-    const edgeJson = new Map<string, string>(
-      layoutEdges.map((edge) => [edge.id, JSON.stringify(edge)]),
-    );
-    const baseline = saveBaseline?.canvasId === state.activeCanvasId ? saveBaseline : null;
-
-    const currentBodies = new Map<string, string>();
-    const bodyUpserts: Array<{ id: string; kind: string; title: string; body: string }> = [];
-    for (const node of state.nodes) {
-      // 尚未取回正文时不要用预览覆盖服务端正文。
-      if (node.data.bodyLoaded === false) continue;
-      const body = node.data.body ?? "";
-      currentBodies.set(node.id, body);
-      if (!baseline || baseline.bodies.get(node.id) !== body) {
-        bodyUpserts.push({ id: node.id, kind: node.data.kind, title: node.data.title, body });
-      }
-    }
-    const deletedIds = baseline
-      ? [...baseline.nodeJson.keys()].filter((id) => !nodeJson.has(id))
-      : [];
-
+    if (!isAuthenticated() || !isCloudCanvas(state.activeCanvasId)) return;
     try {
-      // 先写正文再写布局：旧画布首次升级时，避免布局先落库而正文尚未同步。
-      if (bodyUpserts.length > 0 || deletedIds.length > 0) {
-        await api.syncNodes(state.activeCanvasId, bodyUpserts, deletedIds, false);
-      }
-
-      let version = baseline?.version ?? 0;
-      if (!baseline) {
-        const saved = await api.saveSnapshot(state.activeCanvasId, layout);
-        version = saved.version ?? 0;
-      } else {
-        const nodeUpserts = layoutNodes.filter(
-          (node) => baseline.nodeJson.get(node.id) !== nodeJson.get(node.id),
-        );
-        const edgeUpserts = layoutEdges.filter(
-          (edge) => baseline.edgeJson.get(edge.id) !== edgeJson.get(edge.id),
-        );
-        const edgeDeletes = [...baseline.edgeJson.keys()].filter((id) => !edgeJson.has(id));
-        const metaChanged =
-          JSON.stringify(baseline.layout.groups ?? []) !== JSON.stringify(layout.groups ?? []) ||
-          JSON.stringify(baseline.layout.concepts ?? []) !== JSON.stringify(layout.concepts ?? []) ||
-          baseline.layout.canvasName !== layout.canvasName ||
-          baseline.layout.guideMode !== layout.guideMode ||
-          baseline.layout.selectedNodeId !== layout.selectedNodeId;
-
-        if (nodeUpserts.length || deletedIds.length || edgeUpserts.length || edgeDeletes.length || metaChanged) {
-          try {
-            const saved = await api.saveLayoutDelta(state.activeCanvasId, {
-              baseVersion: baseline.version,
-              nodeUpserts,
-              nodeDeletes: deletedIds,
-              edgeUpserts,
-              edgeDeletes,
-              groups: layout.groups,
-              concepts: layout.concepts,
-              canvasName: layout.canvasName,
-              guideMode: layout.guideMode,
-              selectedNodeId: layout.selectedNodeId,
-            });
-            version = saved.version;
-          } catch (error) {
-            // 多标签页写冲突：退回整包布局保存，随后重建基线。
-            if (!(error instanceof APIError) || error.status !== 409) throw error;
-            const saved = await api.saveSnapshot(state.activeCanvasId, layout);
-            version = saved.version ?? baseline.version;
-          }
-        }
-      }
-
-      const mergedBodies = new Map(baseline?.bodies ?? []);
-      for (const [id, body] of currentBodies) mergedBodies.set(id, body);
-      for (const id of deletedIds) mergedBodies.delete(id);
-      saveBaseline = {
-        canvasId: state.activeCanvasId,
-        version,
-        layout,
-        nodeJson,
-        edgeJson,
-        bodies: mergedBodies,
-      };
+      await persistCanvas();
+      savePending = false;
       set({ saveState: "Saved" });
     } catch {
       set({ saveState: "Error" });
     }
+  },
+  scheduleSave: () => {
+    scheduleSaveNow();
+  },
+  flushSave: async (options) => {
+    await flushSaveNow(options);
   },
   ensureNodeBody: (nodeId) => {
     const state = get();
@@ -2059,7 +2220,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const state = get();
     if (canvasId === state.activeCanvasId) return;
 
-    // Record history for back navigation
+    // 先把当前画布的未保存改动落库，再切换，避免把改动写到新画布上。
+    await get().flushSave();
     const history = [...state.canvasHistory, state.activeCanvasId];
 
     // Save current canvas state
@@ -2126,6 +2288,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     redoStack.length = 0;
     clearImageUrlCache();
     resetSaveBaseline();
+    resetSaveScheduler();
     const seed = initialCanvas;
     set({
       nodes: seed.nodes.map(buildNode),
@@ -2172,7 +2335,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     }
 
     // Save current canvas
-    const currentSeed = toCanvasStateSnapshot(state);
+    let currentSeed = toCanvasStateSnapshot(state);
 
     // 新画布默认名去重：否则多张 “Untitled Canvas” 在左栏完全分不清。
     let canvasTitle = "Untitled Canvas";
@@ -2197,6 +2360,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
         /* 列表取不到时仍按本地名单去重 */
       }
     }
+    // 切换前先把当前画布保存掉，避免新画布打开后旧改动丢失。
+    await get().flushSave();
+    currentSeed = toCanvasStateSnapshot(get());
     let suffix = 2;
     while (usedNames.has(canvasTitle)) {
       canvasTitle = `Untitled Canvas ${suffix}`;
@@ -2256,6 +2422,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const remaining = { ...state.canvases };
     delete remaining[canvasId];
 
+    // 删除当前画布时丢掉待保存队列，避免删除后又把旧内容写回去。
+    if (canvasId === state.activeCanvasId) resetSaveScheduler();
+
     // Try deleting on backend
     if (isAuthenticated() && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(canvasId)) {
       try { await api.deleteCanvas(canvasId); } catch { /* proceed with local delete */ }
@@ -2293,6 +2462,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const state = get();
     if (!state.canvases[prevId]) return;
 
+    // 返回上一张画布前，先把当前画布保存掉。
+    void get().flushSave();
     const target = state.canvases[prevId];
     set({
       activeCanvasId: prevId,
