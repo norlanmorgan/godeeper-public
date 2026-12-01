@@ -7,6 +7,7 @@ import { getCachedMarkdown, setCachedMarkdown } from "@/lib/markdown-cache";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import { useCanvasStore } from "@/lib/canvas-store";
+import { useCanvasOverview } from "@/lib/canvas-overview";
 import { useT } from "@/lib/i18n";
 import {
   formatMentionsForText,
@@ -126,9 +127,10 @@ export const NodeMarkdown = memo(function NodeMarkdown({
 }: NodeMarkdownProps) {
   const text = content ?? "";
   const searching = searchQuery.trim().length > 0;
+  const overview = useCanvasOverview();
 
   const rendered = useMemo(() => {
-    if (!text || searching) return null;
+    if (!text || searching || (overview && !inline)) return null;
     const key = `${inline ? "i" : "b"}:${text}`;
     const cached = getCachedMarkdown(key);
     if (cached) return cached;
@@ -143,9 +145,18 @@ export const NodeMarkdown = memo(function NodeMarkdown({
     );
     setCachedMarkdown(key, node, text.length);
     return node;
-  }, [inline, searching, text]);
+  }, [inline, overview, searching, text]);
 
   if (!text) return null;
+
+  // 低缩放概览：只保留短预览，不做 Markdown 解析。
+  if (overview && !inline) {
+    return (
+      <div className={`node-markdown-fallback nodrag ${className}`.trim()}>
+        {formatMentionsForText(text).slice(0, 180)}
+      </div>
+    );
+  }
 
   // 搜索时退回纯文本高亮，避免 Markdown 结构把命中词拆散
   if (searching) {

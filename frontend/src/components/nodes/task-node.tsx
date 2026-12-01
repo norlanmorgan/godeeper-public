@@ -203,7 +203,7 @@ export function TaskNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   const currentModel = data.metaLeft || defaultModel || t("selectModel");
 
   return (
-    <NodeShell id={id} kind={isInspiration ? "inspire" : data.kind} selected={selected} locked={data.locked}>
+    <NodeShell id={id} kind={isInspiration ? "inspire" : data.kind} selected={selected} locked={data.locked} bodyLoading={data.bodyLoaded === false}>
       <div className="node-inner">
         <div className="task-header">
           <span className="node-chip">{nodeLabel}</span>

@@ -35,6 +35,7 @@ import { importAdapter } from "@/lib/adapters/import-adapter";
 import type { CanvasExportFile } from "@/lib/canvas-export";
 import { isAuthenticated, getUser } from "@/lib/auth";
 import { hasCapability } from "@/lib/capabilities";
+import { getMemoryBody, getStoredBodies, rememberBody } from "@/lib/body-cache";
 import { toast } from "sonner";
 import {
   buildAiQuestionSeed,
@@ -1106,9 +1107,36 @@ export function resetSaveScheduler(): void {
 }
 
 // 分层加载：只对真正挂载（可见）的卡片按批取正文。
-const bodyQueue = new Set<string>();
+interface BodyRequest {
+  canvasId: string;
+  nodeId: string;
+}
+
+const BODY_BATCH_SIZE = 50;
+const BODY_FAILURE_TTL = 30_000;
+
+let bodyUrgent: BodyRequest[] = [];
+let bodyNormal: BodyRequest[] = [];
+const bodyQueued = new Set<string>();
 const bodyInFlight = new Set<string>();
+const bodyFailures = new Map<string, number>();
 let bodyTimer: ReturnType<typeof setTimeout> | null = null;
+let bodyBatchRunning = false;
+let bodyAbort: AbortController | null = null;
+
+/** 退出登录/测试时清空正文加载队列。 */
+export function resetBodyLoader(): void {
+  bodyAbort?.abort();
+  bodyAbort = null;
+  bodyUrgent = [];
+  bodyNormal = [];
+  bodyQueued.clear();
+  bodyInFlight.clear();
+  bodyFailures.clear();
+  if (bodyTimer) clearTimeout(bodyTimer);
+  bodyTimer = null;
+  bodyBatchRunning = false;
+}
 
 export const useCanvasStore = create<CanvasStore>((set, get) => {
   const makeEdge = (seed: CanvasEdgeSeed) => buildEdge(seed, get().edgeStyle);
@@ -1413,6 +1441,152 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       }
       void flushSaveNow();
     }, SAVE_DEBOUNCE_MS);
+  };
+
+  const applyBodyUpdates = (canvasId: string, bodies: Map<string, string> | Record<string, string>) => {
+    if (get().activeCanvasId !== canvasId) return;
+    const entries = bodies instanceof Map ? [...bodies.entries()] : Object.entries(bodies);
+    if (entries.length === 0) return;
+    const updates = new Map(entries);
+    for (const [id, body] of entries) rememberBody(canvasId, id, body);
+    set((state) => {
+      let changed = false;
+      const nodes = state.nodes.map((node) => {
+        const body = updates.get(node.id);
+        if (body === undefined || node.data.bodyLoaded !== false) return node;
+        changed = true;
+        return { ...node, data: { ...node.data, body, bodyLoaded: true } };
+      });
+      return changed ? { nodes } : {};
+    });
+  };
+
+  const enqueueBodyRequest = (canvasId: string, nodeId: string, urgent: boolean) => {
+    if (!isAuthenticated() || !isCloudCanvas(canvasId)) {
+      void hydrateBodies(canvasId);
+      return;
+    }
+    const key = `${canvasId}:${nodeId}`;
+    if (bodyInFlight.has(key)) return;
+    if (urgent) {
+      bodyFailures.delete(key);
+    } else {
+      const failedAt = bodyFailures.get(key);
+      if (failedAt && Date.now() - failedAt < BODY_FAILURE_TTL) return;
+    }
+    if (bodyQueued.has(key)) return;
+    bodyQueued.add(key);
+    (urgent ? bodyUrgent : bodyNormal).push({ canvasId, nodeId });
+    scheduleBodyFlush(urgent ? 0 : 30);
+  };
+
+  function scheduleBodyFlush(delay: number) {
+    if (bodyTimer !== null || bodyBatchRunning) return;
+    bodyTimer = setTimeout(() => {
+      bodyTimer = null;
+      void runBodyBatch();
+    }, delay);
+  }
+
+  const takeBodyRequest = (canvasId: string): BodyRequest | null => {
+    const urgentIndex = bodyUrgent.findIndex((item) => item.canvasId === canvasId);
+    if (urgentIndex >= 0) return bodyUrgent.splice(urgentIndex, 1)[0];
+    const normalIndex = bodyNormal.findIndex((item) => item.canvasId === canvasId);
+    if (normalIndex >= 0) return bodyNormal.splice(normalIndex, 1)[0];
+    return null;
+  };
+
+  async function runBodyBatch() {
+    if (bodyBatchRunning) return;
+    const first = bodyUrgent[0] ?? bodyNormal[0];
+    if (!first) return;
+    const canvasId = first.canvasId;
+    const batch: BodyRequest[] = [];
+    while (batch.length < BODY_BATCH_SIZE) {
+      const next = takeBodyRequest(canvasId);
+      if (!next) break;
+      const key = `${next.canvasId}:${next.nodeId}`;
+      bodyQueued.delete(key);
+      bodyInFlight.add(key);
+      batch.push(next);
+    }
+    if (batch.length === 0) return;
+
+    bodyBatchRunning = true;
+    const controller = new AbortController();
+    bodyAbort = controller;
+    try {
+      const bodies = await api.getNodeBodies(canvasId, batch.map((item) => item.nodeId), {
+        signal: controller.signal,
+      });
+      applyBodyUpdates(canvasId, bodies);
+    } catch {
+      if (!controller.signal.aborted && get().activeCanvasId === canvasId) {
+        for (const item of batch) {
+          bodyFailures.set(`${item.canvasId}:${item.nodeId}`, Date.now());
+        }
+      }
+    } finally {
+      for (const item of batch) bodyInFlight.delete(`${item.canvasId}:${item.nodeId}`);
+      bodyBatchRunning = false;
+      if (bodyAbort === controller) bodyAbort = null;
+      if (bodyUrgent.length > 0 || bodyNormal.length > 0) scheduleBodyFlush(0);
+    }
+  }
+
+  async function hydrateBodies(canvasId: string) {
+    const pending = get().nodes.filter((node) => node.data.bodyLoaded === false);
+    if (pending.length === 0 || get().activeCanvasId !== canvasId) return;
+    const memoryUpdates = new Map<string, string>();
+    const remaining: string[] = [];
+    for (const node of pending) {
+      const cached = getMemoryBody(canvasId, node.id);
+      if (cached !== null) memoryUpdates.set(node.id, cached);
+      else remaining.push(node.id);
+    }
+    if (memoryUpdates.size > 0) applyBodyUpdates(canvasId, memoryUpdates);
+    if (remaining.length === 0) return;
+    const stored = await getStoredBodies(canvasId, remaining);
+    if (stored.size > 0) applyBodyUpdates(canvasId, stored);
+  }
+
+  /** 切走画布时记住正文，并把内存里的快照降级为预览，避免多张画布重复占用。 */
+  const rememberAndStripBodies = (canvasId: string) => {
+    for (const node of get().nodes) {
+      if (node.data.bodyLoaded !== false) {
+        rememberBody(canvasId, node.id, node.data.body ?? "");
+      }
+    }
+    const seed = toCanvasStateSnapshot(get());
+    return {
+      ...seed,
+      nodes: seed.nodes.map((node) => {
+        if (node.bodyLoaded === false) return node;
+        const preview = node.bodyPreview ?? String(node.body ?? "").slice(0, 280);
+        return { ...node, body: preview, bodyPreview: preview, bodyLoaded: false };
+      }),
+    };
+  };
+
+  /** 画布打开后先水合缓存，再把剩余正文交给后台预取。 */
+  const prefetchBodies = (canvasId: string) => {
+    void hydrateBodies(canvasId).then(() => {
+      if (get().activeCanvasId !== canvasId) return;
+      if (!isAuthenticated() || !isCloudCanvas(canvasId)) return;
+      for (const node of get().nodes) {
+        if (node.data.bodyLoaded === false) enqueueBodyRequest(canvasId, node.id, false);
+      }
+    });
+  };
+
+  const cancelBodyLoading = () => {
+    bodyAbort?.abort();
+    bodyUrgent = [];
+    bodyNormal = [];
+    bodyQueued.clear();
+    bodyFailures.clear();
+    if (bodyTimer) clearTimeout(bodyTimer);
+    bodyTimer = null;
   };
 
   return ({
@@ -1804,7 +1978,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       };
     });
   },
-  selectNode: (nodeId) => set({ selectedNodeId: nodeId, selectedNodeIds: [nodeId] }),
+  selectNode: (nodeId) => {
+    set({ selectedNodeId: nodeId, selectedNodeIds: [nodeId] });
+    const state = get();
+    const node = getNodeIndex(state.nodes).get(nodeId);
+    if (node?.data.bodyLoaded === false) {
+      enqueueBodyRequest(state.activeCanvasId, nodeId, true);
+    }
+  },
   syncSelection: (nodeIds) => {
     const current = get().selectedNodeIds;
     if (current.length === nodeIds.length && current.every((id, i) => id === nodeIds[i])) return;
@@ -2170,39 +2351,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const state = get();
     const node = getNodeIndex(state.nodes).get(nodeId);
     if (!node || node.data.bodyLoaded !== false) return;
-    if (bodyQueue.has(nodeId) || bodyInFlight.has(nodeId)) return;
-    bodyQueue.add(nodeId);
-    if (bodyTimer !== null) return;
-    bodyTimer = setTimeout(() => {
-      bodyTimer = null;
-      const canvasId = get().activeCanvasId;
-      const ids = [...bodyQueue].slice(0, 50);
-      for (const id of ids) {
-        bodyQueue.delete(id);
-        bodyInFlight.add(id);
-      }
-      if (ids.length === 0) return;
-      void api.getNodeBodies(canvasId, ids)
-        .then((bodies) => {
-          if (get().activeCanvasId !== canvasId) return;
-          set((current) => {
-            let changed = false;
-            const nodes = current.nodes.map((item) => {
-              const body = bodies[item.id];
-              if (body === undefined || item.data.bodyLoaded !== false) return item;
-              changed = true;
-              return { ...item, data: { ...item.data, body, bodyLoaded: true } };
-            });
-            return changed ? { nodes } : {};
-          });
-        })
-        .catch(() => {
-          /* 正文加载失败时保留预览；重新挂载会再试一次 */
-        })
-        .finally(() => {
-          for (const id of ids) bodyInFlight.delete(id);
-        });
-    }, 30);
+    enqueueBodyRequest(state.activeCanvasId, nodeId, false);
   },
   migrateLegacyImages: async () => {
     if (!isAuthenticated()) return;
@@ -2224,10 +2373,12 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     await get().flushSave();
     const history = [...state.canvasHistory, state.activeCanvasId];
 
-    // Save current canvas state
-    const currentSeed = toCanvasStateSnapshot(state);
-
-    const savedCanvases = { ...state.canvases, [state.activeCanvasId]: currentSeed };
+    // 记住当前正文并把内存快照降级为预览，避免多张画布重复占用。
+    cancelBodyLoading();
+    const savedCanvases = {
+      ...state.canvases,
+      [state.activeCanvasId]: rememberAndStripBodies(state.activeCanvasId),
+    };
     let target = savedCanvases[canvasId];
 
     // Try loading from backend if not in local map
@@ -2282,6 +2433,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       search: "",
     });
     void get().migrateLegacyImages();
+    prefetchBodies(canvasId);
   },
   resetForAuthChange: () => {
     undoStack.length = 0;
@@ -2289,6 +2441,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     clearImageUrlCache();
     resetSaveBaseline();
     resetSaveScheduler();
+    resetBodyLoader();
     const seed = initialCanvas;
     set({
       nodes: seed.nodes.map(buildNode),
@@ -2362,7 +2515,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     }
     // 切换前先把当前画布保存掉，避免新画布打开后旧改动丢失。
     await get().flushSave();
-    currentSeed = toCanvasStateSnapshot(get());
+    currentSeed = rememberAndStripBodies(get().activeCanvasId);
+    cancelBodyLoading();
     let suffix = 2;
     while (usedNames.has(canvasTitle)) {
       canvasTitle = `Untitled Canvas ${suffix}`;
@@ -2422,8 +2576,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const remaining = { ...state.canvases };
     delete remaining[canvasId];
 
-    // 删除当前画布时丢掉待保存队列，避免删除后又把旧内容写回去。
-    if (canvasId === state.activeCanvasId) resetSaveScheduler();
+    // 删除当前画布时丢掉待保存队列与正文加载，避免删除后又把旧内容写回去。
+    if (canvasId === state.activeCanvasId) {
+      resetSaveScheduler();
+      resetBodyLoader();
+    }
 
     // Try deleting on backend
     if (isAuthenticated() && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(canvasId)) {
@@ -2464,6 +2621,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
 
     // 返回上一张画布前，先把当前画布保存掉。
     void get().flushSave();
+    cancelBodyLoading();
     const target = state.canvases[prevId];
     set({
       activeCanvasId: prevId,
@@ -2479,6 +2637,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       guideMode: target.guideMode ?? false,
       runCount: 0,
     });
+    prefetchBodies(prevId);
   },
   setPanelCollapsed: (value) => set({ panelCollapsed: value }),
   setMobileMenuOpen: (value) => set({ mobileMenuOpen: value }),

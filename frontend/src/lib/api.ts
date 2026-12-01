@@ -414,10 +414,11 @@ class APIService {
     });
   }
 
-  async getNodeBodies(id: string, ids: string[]) {
+  async getNodeBodies(id: string, ids: string[], options?: { signal?: AbortSignal }) {
     if (ids.length === 0) return {} as Record<string, string>;
     return this.request<{ bodies: Record<string, string> }>(
       `/canvas/${id}/node-bodies?ids=${encodeURIComponent(ids.join(','))}`,
+      { signal: options?.signal },
     ).then((result) => result.bodies);
   }
 

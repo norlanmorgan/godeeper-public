@@ -33,6 +33,7 @@ import { useCanvasStore } from "@/lib/canvas-store";
 import { getUser } from "@/lib/auth";
 import { loadCanvasViewport, saveCanvasViewport } from "@/lib/canvas-viewport";
 import { motionDuration } from "@/lib/motion";
+import { CanvasOverviewContext } from "@/lib/canvas-overview";
 import { hasCapability } from "@/lib/capabilities";
 import { BASE_NODE_WIDTH, WIDTH_BY_KIND } from "@/data/node-defaults";
 import { NODE_HEIGHT_BY_KIND } from "@/data/layout-constants";
@@ -195,6 +196,7 @@ function WorkspacePage() {
   const lastCanvasIdRef = useRef(activeCanvasId);
   const dragStartPositions = useRef(new Map<string, { x: number; y: number }>());
   const dragActiveRef = useRef(false);
+  const [overviewMode, setOverviewMode] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const language = useCanvasStore((s) => s.language);
   const [shortcutMap, setShortcutMap] = useState(getShortcuts);
@@ -916,12 +918,13 @@ function WorkspacePage() {
           )}
 
           <div
-            className={`canvas-viewport flow-shell${isLayoutAnimating ? " layout-animating" : ""}${dragActive ? " drag-active" : ""}`}
+            className={`canvas-viewport flow-shell${isLayoutAnimating ? " layout-animating" : ""}${dragActive ? " drag-active" : ""}${overviewMode ? " canvas-overview" : ""}`}
             onDragEnter={handleDragEnter}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
           >
+          <CanvasOverviewContext.Provider value={overviewMode}>
           <ReactFlow
             nodes={flowNodes}
             edges={flowEdges}
@@ -980,6 +983,8 @@ function WorkspacePage() {
               dragStartPositions.current = new Map();
             }}
             onMoveEnd={(_, viewport) => {
+              // 缩得太小时进入概览：正文只保留短预览，减少渲染与绘制。
+              setOverviewMode(viewport.zoom < 0.38);
               saveCanvasViewport(activeCanvasId, viewport);
             }}
             onEdgeContextMenu={(event, edge) => {
@@ -1041,6 +1046,7 @@ function WorkspacePage() {
               />
             ) : null}
           </ReactFlow>
+          </CanvasOverviewContext.Provider>
           {!socraticActive && (
             <div
               ref={inspireEntryRef}

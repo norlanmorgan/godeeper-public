@@ -282,7 +282,7 @@ export function NoteNode({ id, data, selected }: NodeProps<GoDeeperFlowNode>) {
   }, [activePageData]);
 
   return (
-    <NodeShell id={id} kind={data.kind} selected={selected} locked={data.locked}>
+    <NodeShell id={id} kind={data.kind} selected={selected} locked={data.locked} bodyLoading={data.bodyLoaded === false}>
       <div className={`note-card ${pages.length === 0 ? "note-card--empty" : ""}`}>
         <aside className="note-card-left">
           <div className="note-card-left-head">

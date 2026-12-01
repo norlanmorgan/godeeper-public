@@ -9181,3 +9181,43 @@ input:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 正文未加载时的轻提示：不改变卡片高度，只提示当前是预览 */
+.node-body-loading {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 5;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  color: rgba(60, 64, 70, .72);
+  background: rgba(255, 255, 255, .82);
+  border: 1px solid rgba(60, 64, 70, .12);
+  pointer-events: none;
+}
+
+.dark .node-body-loading {
+  color: rgba(214, 222, 232, .78);
+  background: rgba(24, 26, 31, .82);
+  border-color: rgba(214, 222, 232, .14);
+}
+
+/* 低缩放概览：隐藏次要信息，正文由纯文本预览替代（见 NodeMarkdown） */
+.canvas-overview .node-footer,
+.canvas-overview .node-chips,
+.canvas-overview .node-toolbar,
+.canvas-overview .node-context-tray,
+.canvas-overview .backlink-row,
+.canvas-overview .catalog-list,
+.canvas-overview .node-actions {
+  display: none !important;
+}
+
+.canvas-overview .node-markdown-fallback {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
