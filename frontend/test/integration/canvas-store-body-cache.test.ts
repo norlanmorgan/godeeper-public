@@ -79,7 +79,7 @@ describe("canvas body cache on switch", () => {
     resetBodyLoader();
     resetSaveBaseline();
     apiMock.getCanvas.mockReset().mockResolvedValue(null);
-    apiMock.getNodeBodies.mockReset().mockResolvedValue({});
+    apiMock.getNodeBodies.mockReset().mockResolvedValue({ bodies: {}, truncated: [] });
     apiMock.saveSnapshot.mockReset().mockResolvedValue({ ok: true, version: 1 });
     apiMock.saveLayoutDelta.mockReset().mockResolvedValue({ ok: true, version: 2 });
     apiMock.syncNodes.mockReset().mockResolvedValue({ ok: true });
@@ -109,7 +109,7 @@ describe("canvas body cache on switch", () => {
     const outgoing = useCanvasStore.getState().canvases[CANVAS_A];
     expect(outgoing.nodes[0].body).toBe("A-full-body");
     expect(outgoing.nodes[0].bodyLoaded).toBe(false);
-    expect(getMemoryBody(CANVAS_A, "node-a")).toBe("A-full-body");
+    expect(getMemoryBody(CANVAS_A, "node-a")?.body).toBe("A-full-body");
 
     const active = useCanvasStore.getState().nodes[0];
     expect(active.id).toBe("node-b");

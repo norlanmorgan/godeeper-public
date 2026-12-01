@@ -41,11 +41,13 @@ interface NodeShellProps {
   locked?: boolean;
   /** 正文还没加载完，当前显示的是短预览。 */
   bodyLoading?: boolean;
+  /** 正文超过服务端预算被截断。 */
+  bodyTruncated?: boolean;
   onDoubleClick?: (event: React.MouseEvent) => void;
   children: React.ReactNode;
 }
 
-export function NodeShell({ id, kind, selected, locked, bodyLoading, onDoubleClick, children }: NodeShellProps) {
+export function NodeShell({ id, kind, selected, locked, bodyLoading, bodyTruncated, onDoubleClick, children }: NodeShellProps) {
   const selectNode = useCanvasStore((state) => state.selectNode);
   const duplicateNode = useCanvasStore((state) => state.duplicateNode);
   const deleteSelectedNodes = useCanvasStore((state) => state.deleteSelectedNodes);
@@ -131,6 +133,11 @@ export function NodeShell({ id, kind, selected, locked, bodyLoading, onDoubleCli
       {bodyLoading && (
         <span className="node-body-loading" title={t("bodyLoading")} aria-label={t("bodyLoading")}>
           …
+        </span>
+      )}
+      {bodyTruncated && (
+        <span className="node-body-loading" title={t("bodyTruncatedHint")} aria-label={t("bodyTruncatedHint")}>
+          ✂
         </span>
       )}
       <div className={`node-accent-bar node-accent-${kind}`} />

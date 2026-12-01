@@ -186,6 +186,7 @@ export function buildNode(node: CanvasNodeSeed): GoDeeperFlowNode {
       body: seededBody || (notePages ? notePagesToBody(notePages) : preview),
       bodyPreview: normalized.bodyPreview,
       bodyLoaded: normalized.bodyLoaded ?? (seededBody.length > 0 || notePages != null),
+      bodyTruncated: normalized.bodyTruncated,
       width,
       metaLeft: normalizeMeta(normalized.metaLeft),
       metaRight: normalizeMeta(normalized.metaRight),
@@ -353,6 +354,7 @@ export function toCanvasLayoutSnapshot(state: CanvasStore): CanvasLayoutSnapshot
       ...rest,
       bodyPreview: body.slice(0, 280),
       bodyLoaded: false,
+      bodyTruncated: false,
     })),
   };
 }
@@ -1443,19 +1445,28 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     }, SAVE_DEBOUNCE_MS);
   };
 
-  const applyBodyUpdates = (canvasId: string, bodies: Map<string, string> | Record<string, string>) => {
+  const applyBodyUpdates = (canvasId: string, bodies: Map<string, { body: string; truncated?: boolean }>) => {
     if (get().activeCanvasId !== canvasId) return;
-    const entries = bodies instanceof Map ? [...bodies.entries()] : Object.entries(bodies);
+    const entries = [...bodies.entries()];
     if (entries.length === 0) return;
-    const updates = new Map(entries);
-    for (const [id, body] of entries) rememberBody(canvasId, id, body);
+    for (const [id, entry] of entries) {
+      rememberBody(canvasId, id, entry.body, entry.truncated === true);
+    }
     set((state) => {
       let changed = false;
       const nodes = state.nodes.map((node) => {
-        const body = updates.get(node.id);
-        if (body === undefined || node.data.bodyLoaded !== false) return node;
+        const entry = bodies.get(node.id);
+        if (entry === undefined || node.data.bodyLoaded !== false) return node;
         changed = true;
-        return { ...node, data: { ...node.data, body, bodyLoaded: true } };
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            body: entry.body,
+            bodyLoaded: true,
+            bodyTruncated: entry.truncated === true,
+          },
+        };
       });
       return changed ? { nodes } : {};
     });
@@ -1516,10 +1527,17 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const controller = new AbortController();
     bodyAbort = controller;
     try {
-      const bodies = await api.getNodeBodies(canvasId, batch.map((item) => item.nodeId), {
+      const result = await api.getNodeBodies(canvasId, batch.map((item) => item.nodeId), {
         signal: controller.signal,
       });
-      applyBodyUpdates(canvasId, bodies);
+      const truncated = new Set(result.truncated);
+      applyBodyUpdates(
+        canvasId,
+        new Map(Object.entries(result.bodies).map(([id, body]) => [
+          id,
+          { body, truncated: truncated.has(id) },
+        ])),
+      );
     } catch {
       if (!controller.signal.aborted && get().activeCanvasId === canvasId) {
         for (const item of batch) {
@@ -1537,7 +1555,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
   async function hydrateBodies(canvasId: string) {
     const pending = get().nodes.filter((node) => node.data.bodyLoaded === false);
     if (pending.length === 0 || get().activeCanvasId !== canvasId) return;
-    const memoryUpdates = new Map<string, string>();
+    const memoryUpdates = new Map<string, { body: string; truncated?: boolean }>();
     const remaining: string[] = [];
     for (const node of pending) {
       const cached = getMemoryBody(canvasId, node.id);
@@ -1554,7 +1572,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
   const rememberAndStripBodies = (canvasId: string) => {
     for (const node of get().nodes) {
       if (node.data.bodyLoaded !== false) {
-        rememberBody(canvasId, node.id, node.data.body ?? "");
+        rememberBody(canvasId, node.id, node.data.body ?? "", node.data.bodyTruncated === true);
       }
     }
     const seed = toCanvasStateSnapshot(get());

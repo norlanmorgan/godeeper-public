@@ -11,8 +11,14 @@ const DB_VERSION = 1;
 const MEMORY_MAX_BYTES = 64 * 1024 * 1024;
 const MEMORY_MAX_ENTRIES = 2000;
 
+export interface CachedBody {
+  body: string;
+  truncated?: boolean;
+}
+
 interface MemoryEntry {
   body: string;
+  truncated: boolean;
   bytes: number;
 }
 
@@ -21,6 +27,7 @@ interface StoredBody {
   canvasId: string;
   nodeId: string;
   body: string;
+  truncated?: boolean;
 }
 
 const memory = new Map<string, MemoryEntry>();
@@ -35,7 +42,7 @@ function bodyBytes(body: string): number {
   return body.length * 2 + 64;
 }
 
-function rememberInMemory(canvasId: string, nodeId: string, body: string): void {
+function rememberInMemory(canvasId: string, nodeId: string, body: string, truncated: boolean): void {
   const key = keyOf(canvasId, nodeId);
   const size = bodyBytes(body);
   if (size > MEMORY_MAX_BYTES / 4) return;
@@ -44,7 +51,7 @@ function rememberInMemory(canvasId: string, nodeId: string, body: string): void 
     memoryBytes -= previous.bytes;
     memory.delete(key);
   }
-  memory.set(key, { body, bytes: size });
+  memory.set(key, { body, truncated, bytes: size });
   memoryBytes += size;
   while (memory.size > MEMORY_MAX_ENTRIES || memoryBytes > MEMORY_MAX_BYTES) {
     const oldest = memory.keys().next().value;
@@ -77,7 +84,7 @@ function openDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-async function putStored(canvasId: string, nodeId: string, body: string): Promise<void> {
+async function putStored(canvasId: string, nodeId: string, body: string, truncated: boolean): Promise<void> {
   const db = await openDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
@@ -88,6 +95,7 @@ async function putStored(canvasId: string, nodeId: string, body: string): Promis
         canvasId,
         nodeId,
         body,
+        truncated,
       } satisfies StoredBody);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -98,7 +106,7 @@ async function putStored(canvasId: string, nodeId: string, body: string): Promis
   });
 }
 
-async function getStored(canvasId: string, nodeId: string): Promise<string | null> {
+async function getStored(canvasId: string, nodeId: string): Promise<CachedBody | null> {
   const db = await openDb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -107,7 +115,11 @@ async function getStored(canvasId: string, nodeId: string): Promise<string | nul
       const request = tx.objectStore(STORE_NAME).get(keyOf(canvasId, nodeId));
       request.onsuccess = () => {
         const value = request.result as StoredBody | undefined;
-        resolve(typeof value?.body === "string" ? value.body : null);
+        resolve(
+          typeof value?.body === "string"
+            ? { body: value.body, truncated: value.truncated === true }
+            : null,
+        );
       };
       request.onerror = () => resolve(null);
     } catch {
@@ -117,25 +129,30 @@ async function getStored(canvasId: string, nodeId: string): Promise<string | nul
 }
 
 /** 记住一条正文：同步写内存，异步写 IndexedDB。 */
-export function rememberBody(canvasId: string, nodeId: string, body: string): void {
+export function rememberBody(
+  canvasId: string,
+  nodeId: string,
+  body: string,
+  truncated = false,
+): void {
   if (!canvasId || !nodeId || !body) return;
-  rememberInMemory(canvasId, nodeId, body);
-  void putStored(canvasId, nodeId, body);
+  rememberInMemory(canvasId, nodeId, body, truncated);
+  void putStored(canvasId, nodeId, body, truncated);
 }
 
 /** 只查内存，用于切回画布时的同步水合。 */
-export function getMemoryBody(canvasId: string, nodeId: string): string | null {
+export function getMemoryBody(canvasId: string, nodeId: string): CachedBody | null {
   const key = keyOf(canvasId, nodeId);
   const entry = memory.get(key);
   if (!entry) return null;
   memory.delete(key);
   memory.set(key, entry);
-  return entry.body;
+  return { body: entry.body, truncated: entry.truncated };
 }
 
 /** 批量读取：先内存，再 IndexedDB；读不到的交给网络。 */
-export async function getStoredBodies(canvasId: string, nodeIds: string[]): Promise<Map<string, string>> {
-  const result = new Map<string, string>();
+export async function getStoredBodies(canvasId: string, nodeIds: string[]): Promise<Map<string, CachedBody>> {
+  const result = new Map<string, CachedBody>();
   for (const nodeId of nodeIds) {
     const cached = getMemoryBody(canvasId, nodeId);
     if (cached !== null) {
@@ -144,7 +161,7 @@ export async function getStoredBodies(canvasId: string, nodeIds: string[]): Prom
     }
     const stored = await getStored(canvasId, nodeId);
     if (stored !== null) {
-      rememberInMemory(canvasId, nodeId, stored);
+      rememberInMemory(canvasId, nodeId, stored.body, stored.truncated === true);
       result.set(nodeId, stored);
     }
   }
