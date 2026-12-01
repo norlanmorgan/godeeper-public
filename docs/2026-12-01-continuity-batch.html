@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>正文连续性与交互优化 · 完成报告（2026-12-01）</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #fff; --ink: #14171a; --muted: #5b6470;
+    --line: #e3e5e8; --accent: #2f6fed; --ok: #1f8a53; --warn: #b26a00;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; line-height: 1.7; }
+  main { max-width: 1000px; margin: 0 auto; padding: 48px 24px 72px; }
+  .eyebrow { color: var(--accent); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700; }
+  h1 { font-size: 30px; line-height: 1.3; margin: 8px 0 12px; }
+  .sub { color: var(--muted); margin: 0; }
+  h2 { font-size: 20px; margin: 36px 0 12px; }
+  h3 { font-size: 16px; margin: 22px 0 8px; }
+  p, li { font-size: 14.5px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .card .k { font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+  .card .v { font-size: 15px; font-weight: 650; margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 14px; vertical-align: top; }
+  th { background: #f1f2f4; font-size: 13px; }
+  tr:last-child td { border-bottom: none; }
+  code { background: #eef1f5; padding: 1px 6px; border-radius: 5px; font-family: Consolas, monospace; font-size: 13px; }
+  .tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 650; }
+  .tag.ok { background: #e6f4ec; color: var(--ok); }
+  .tag.warn { background: #fdf1df; color: var(--warn); }
+  .note { background: #fff; border-left: 3px solid var(--accent); padding: 12px 16px; border-radius: 8px; margin: 14px 0; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 16px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } main { padding: 28px 16px 48px; } h1 { font-size: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">GoDeeper · 完成报告</div>
+    <h1>正文连续性与交互优化</h1>
+    <p class="sub">任务：步骤 2-6 · 日期：2026-12-01 · 版本：0.3.0 之后的 Unreleased</p>
+  </header>
+
+  <section>
+    <h2>结论</h2>
+    <div class="grid">
+      <div class="card"><div class="k">覆盖范围</div><div class="v">交互 · 缓存 · 加载 · 后端预算 · 门禁</div></div>
+      <div class="card"><div class="k">前端检查</div><div class="v"><span class="tag ok">类型 / 325 用例 / 构建</span></div></div>
+      <div class="card"><div class="k">后端检查</div><div class="v"><span class="tag ok">类型 / 104 用例</span><br><span class="tag warn">DB 集成未跑</span></div></div>
+    </div>
+    <div class="note">
+      核心变化：正文有本地缓存与后台预取，切回画布不再等网络；中文输入法不再误提交；缩小时自动进入概览；正文超限按真实字节截断并提示。
+    </div>
+  </section>
+
+  <section>
+    <h2>改了什么</h2>
+    <table>
+      <thead><tr><th>主题</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>交互修正</td>
+          <td>节点标题、画布重命名、搜索框、目录项、提及选择、软分组等输入框增加 <code>isComposing</code> 守卫；按画布记忆 viewport；拖拽中 Esc 回到起点；跟随系统“减少动画”。</td>
+        </tr>
+        <tr>
+          <td>正文本地缓存</td>
+          <td>新增 <code>body-cache.ts</code>：内存 LRU（64MB）+ IndexedDB；切走画布时记住正文并把内存快照降级为预览；切回时优先内存、再 IndexedDB、最后网络。</td>
+        </tr>
+        <tr>
+          <td>后台预取</td>
+          <td>画布打开后先水合缓存，再按批预取剩余正文；卡片右下角显示“正在加载全文”的轻提示，不改变高度。</td>
+        </tr>
+        <tr>
+          <td>加载治理</td>
+          <td>正文请求单飞（一次只跑一批）、选中节点优先、失败后 30 秒内不重复重试；切换/删除画布时取消在途请求。</td>
+        </tr>
+        <tr>
+          <td>低缩放概览</td>
+          <td>缩放低于约 38% 时，正文改为 180 字纯文本预览，跳过 Markdown 解析；放大后自动恢复。</td>
+        </tr>
+        <tr>
+          <td>后端正文预算</td>
+          <td>单条 64KiB、总量 512KiB 改为按 UTF-8 字节计算；按字符边界安全截断；响应返回 <code>truncated</code> 列表，前端显示截断标记。</td>
+        </tr>
+        <tr>
+          <td>性能门禁</td>
+          <td>新增确定性预算测试：布局快照体积上限、1000 节点身份复用率 ≥ 999/1000。CI 已运行 <code>npm test</code>，超预算直接失败。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>验证结果</h2>
+    <table>
+      <thead><tr><th>检查</th><th>命令</th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>前端类型</td><td><code>cd frontend &amp;&amp; npx tsc --noEmit</code></td><td><span class="tag ok">通过</span></td></tr>
+        <tr><td>前端测试</td><td><code>cd frontend &amp;&amp; npx vitest run</code></td><td><span class="tag ok">50 个文件 / 325 用例通过</span></td></tr>
+        <tr><td>前端构建</td><td><code>cd frontend &amp;&amp; npx next build</code></td><td><span class="tag ok">通过</span></td></tr>
+        <tr><td>后端类型</td><td><code>cd backend &amp;&amp; npx tsc --noEmit</code></td><td><span class="tag ok">通过</span></td></tr>
+        <tr><td>后端非 DB 测试</td><td><code>cd backend &amp;&amp; npx vitest run tests/unit tests/contract</code></td><td><span class="tag ok">18 个文件 / 104 用例通过</span></td></tr>
+        <tr><td>后端 DB 集成测试</td><td><code>cd backend &amp;&amp; npm test</code></td><td><span class="tag warn">未运行：本地 Supabase 50061 未启动</span></td></tr>
+        <tr><td>真实浏览器验收</td><td>切换画布 / 缩放 / 中文输入 / 关闭标签页</td><td><span class="tag warn">未运行</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>设计说明与偏差</h2>
+    <h3>缓存边界</h3>
+    <p>原方案描述的是“离屏即回收 + 选中/可见/编辑中钉住”。实现时改为更安全的边界：<strong>只回收非活动画布的正文</strong>，当前画布正文始终保留。原因：编辑、搜索、提及、AI 上下文都直接读当前画布的 <code>body</code>；一旦在编辑中回收，用户可能把预览保存成正文。非活动画布不会被编辑，回收没有数据风险，同时解决多画布重复占用内存的问题。</p>
+    <h3>为什么不做“绝对零延迟”</h3>
+    <p>首次从未缓存的网络取正文无法保证零延迟。能做到的是：不白屏、不冻结、不跳动、不丢内容；第二次进入几乎瞬时。</p>
+    <h3>概览模式</h3>
+    <p>用 React context 控制正文渲染，避免把临时视图状态写进画布快照；概览时只渲染 180 字纯文本，真正跳过 Markdown 解析，而不只是用 CSS 隐藏。</p>
+  </section>
+
+  <section>
+    <h2>已知限制</h2>
+    <ul>
+      <li>IndexedDB 在隐私模式或配额不足时可能不可用；此时自动降级为内存 + 网络，不影响主流程。</li>
+      <li>当前画布内如果单张画布正文总量极大，仍会常驻内存（本轮不回收活动画布）。</li>
+      <li>概览模式会暂时隐藏正文细节，需要放大后查看；阅读长文时建议保持正常缩放。</li>
+      <li>正文截断后不会自动重新获取完整内容；超长正文需要在后续版本提供“查看完整正文”。</li>
+      <li>页面卸载时请求仍可能被浏览器取消，<code>keepalive</code> 只是提高成功率。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>手动验收步骤</h2>
+    <ol>
+      <li>中文输入法输入标题，按 Enter 确认候选词：不应提交或退出编辑。</li>
+      <li>把画布缩放/平移到某处，切到另一张画布再切回：镜头应回到原处。</li>
+      <li>拖动卡片时按 Esc：卡片回到起点；松手后再按 Esc 只取消选择。</li>
+      <li>切到另一张画布再切回：正文应立刻出现（来自本地缓存），Network 面板只出现后台刷新请求。</li>
+      <li>缩放到 38% 以下：卡片只显示标题与短预览；放大后恢复 Markdown。</li>
+      <li>构造超过 64KiB 的正文：卡片右下角出现截断提示。</li>
+    </ol>
+  </section>
+
+  <footer>
+    GoDeeper community edition · 本报告由实现与测试结果生成；未运行项已如实标注。
+  </footer>
+</main>
+</body>
+</html>
