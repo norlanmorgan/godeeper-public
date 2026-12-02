@@ -22,6 +22,12 @@ export interface PlacementOptions {
   gap?: number;
   /** 冲突时最多向外搜索多少轮 */
   maxRings?: number;
+  /**
+   * 允许离锚点最远的轴向距离（世界坐标）。
+   * 不设时沿用旧行为无限外扩；设了之后宁可接受轻微重叠，也不把卡片丢到视口外
+   * —— 用户看不见的卡片等同于没创建，比重叠更难自查。
+   */
+  maxDistance?: number;
 }
 
 const SIDE_ORDER: PlacementSide[] = ["right", "below", "left", "above"];
@@ -92,27 +98,41 @@ export function findFreeSlot(
   const sides = [preferred, ...SIDE_ORDER.filter((side) => side !== preferred)];
   const safeWidth = Math.max(40, clampNumber(width, 340));
   const safeHeight = Math.max(40, clampNumber(height, 200));
+  const rawMaxDistance = options.maxDistance;
+  const maxDistance =
+    typeof rawMaxDistance === "number" && Number.isFinite(rawMaxDistance) && rawMaxDistance > 0
+      ? rawMaxDistance
+      : Number.POSITIVE_INFINITY;
+  const inRange = (rect: PlacementRect) =>
+    !Number.isFinite(maxDistance)
+    || (Math.abs(rect.x - anchor.x) <= maxDistance && Math.abs(rect.y - anchor.y) <= maxDistance);
 
   for (const side of sides) {
     const base = candidate(anchor, safeWidth, safeHeight, side, gap, 0);
-    if (!obstacles.some((obstacle) => overlaps(base, obstacle, gap))) {
+    if (inRange(base) && !obstacles.some((obstacle) => overlaps(base, obstacle, gap))) {
       return { x: base.x, y: base.y };
     }
     for (let ring = 1; ring <= maxRings; ring += 1) {
       const forward = candidate(anchor, safeWidth, safeHeight, side, gap, ring);
-      if (!obstacles.some((obstacle) => overlaps(forward, obstacle, gap))) {
+      if (inRange(forward) && !obstacles.some((obstacle) => overlaps(forward, obstacle, gap))) {
         return { x: forward.x, y: forward.y };
       }
       const backward = candidate(anchor, safeWidth, safeHeight, side, gap, -ring);
-      if (!obstacles.some((obstacle) => overlaps(backward, obstacle, gap))) {
+      if (inRange(backward) && !obstacles.some((obstacle) => overlaps(backward, obstacle, gap))) {
         return { x: backward.x, y: backward.y };
       }
     }
   }
 
   // 极端情况下退回右侧并向下排，至少保证不会落在原点。
+  // 设了 maxDistance 时把兜底位置拉回锚点附近：宁可轻微重叠，也不要落到视口外。
   const fallback = candidate(anchor, safeWidth, safeHeight, "right", gap, maxRings + 1);
-  return { x: fallback.x, y: fallback.y };
+  if (!Number.isFinite(maxDistance)) return { x: fallback.x, y: fallback.y };
+  const near = candidate(anchor, safeWidth, safeHeight, preferred, gap, 0);
+  return {
+    x: Math.min(Math.max(near.x, anchor.x - maxDistance), anchor.x + maxDistance),
+    y: Math.min(Math.max(near.y, anchor.y - maxDistance), anchor.y + maxDistance),
+  };
 }
 
 /** 一组节点的整体包围盒，用于“选中建任务”这类多选场景。 */

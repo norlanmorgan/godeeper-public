@@ -30,6 +30,33 @@ describe("findFreeSlot", () => {
   });
 });
 
+describe("findFreeSlot maxDistance", () => {
+  const anchor: PlacementRect = { x: 0, y: 0, width: 200, height: 120 };
+  // 把右侧一整列铺满，逼着算法只能往远处扩
+  const wall: PlacementRect[] = Array.from({ length: 40 }, (_, i) => ({
+    x: 240,
+    y: -2000 + i * 160,
+    width: 200,
+    height: 150,
+  }));
+
+  it("keeps the card near the anchor instead of pushing it out of view", () => {
+    const slot = findFreeSlot(anchor, 180, 100, wall, { gap: 20, maxDistance: 900 });
+    expect(Math.abs(slot.x - anchor.x)).toBeLessThanOrEqual(900);
+    expect(Math.abs(slot.y - anchor.y)).toBeLessThanOrEqual(900);
+  });
+
+  it("still prefers a free slot inside the limit when one exists", () => {
+    const slot = findFreeSlot(anchor, 180, 100, [], { gap: 20, maxDistance: 900 });
+    expect(slot).toEqual({ x: 220, y: 10 });
+  });
+
+  it("behaves as before when maxDistance is omitted", () => {
+    const slot = findFreeSlot(anchor, 180, 100, wall, { gap: 20 });
+    expect(Math.abs(slot.y - anchor.y)).toBeGreaterThan(900);
+  });
+});
+
 describe("boundingBox", () => {
   it("returns the union of selected nodes", () => {
     const box = boundingBox([
