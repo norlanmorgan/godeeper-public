@@ -519,7 +519,7 @@ function nodePlacementRect(node: GoDeeperFlowNode): PlacementRect {
     x: node.position.x,
     y: node.position.y,
     width: node.measured?.width ?? node.data.width ?? BASE_NODE_WIDTH,
-    height: node.measured?.height ?? NODE_HEIGHT_BY_KIND[node.data.kind] ?? 200,
+    height: node.measured?.height ?? node.data.height ?? NODE_HEIGHT_BY_KIND[node.data.kind] ?? 200,
   };
 }
 
@@ -536,9 +536,10 @@ const COLLISION_MAX_ITERATIONS = 16;
 
 function nodeBoxSize(node: GoDeeperFlowNode) {
   return {
-    // 优先用 React Flow 渲染后测量到的真实尺寸，未测量时回退估算值
+    // 优先用 React Flow 渲染后测量到的真实尺寸；离屏节点永远不会被测量，
+    // 所以必须读 buildNode 落盘的 data.height，否则远一点的邻居又退回估算常量。
     width: node.measured?.width ?? node.data.width ?? BASE_NODE_WIDTH,
-    height: node.measured?.height ?? NODE_HEIGHT_BY_KIND[node.data.kind] ?? 200,
+    height: node.measured?.height ?? node.data.height ?? NODE_HEIGHT_BY_KIND[node.data.kind] ?? 200,
   };
 }
 
@@ -3539,10 +3540,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     const language = get().language;
     // 空标题会让新卡在搜索里变成「(无标题节点)」、在最近节点里也认不出，
     // 建任务时必须给一个能指认来源的标题。
+    // 用函数式 replace：标题里含 $& / $1 时不会被当成替换模式；
+    // 来源标题为空时回退「无标题」，避免出现「关于「」的提问」。
+    const sourceTitle = (selectedNodes[0]?.data.title ?? "").trim().slice(0, 24);
     const taskTitle =
       selectedNodes.length === 1
-        ? t("taskTitleFromOne", language).replace("{name}", selectedNodes[0].data.title.slice(0, 24))
-        : t("taskTitleFromMany", language).replace("{n}", String(selectedNodes.length));
+        ? t("taskTitleFromOne", language).replace("{name}", () => sourceTitle || t("untitled", language))
+        : t("taskTitleFromMany", language).replace("{n}", () => String(selectedNodes.length));
     const taskNode = buildNode({
       id: taskId,
       kind: "task",

@@ -103,9 +103,25 @@ export function findFreeSlot(
     typeof rawMaxDistance === "number" && Number.isFinite(rawMaxDistance) && rawMaxDistance > 0
       ? rawMaxDistance
       : Number.POSITIVE_INFINITY;
-  const inRange = (rect: PlacementRect) =>
-    !Number.isFinite(maxDistance)
-    || (Math.abs(rect.x - anchor.x) <= maxDistance && Math.abs(rect.y - anchor.y) <= maxDistance);
+  /**
+   * 距离按「候选矩形到锚点矩形最近边的轴向间距」算，而不是拿两个原点相减。
+   * 多选建任务时锚点是包围盒，可能比 maxDistance 还宽；
+   * 用原点相减会把贴边（间距只有 gap）的合法位置误判成超距，逼着算法换方向甚至夹回包围盒内。
+   */
+  const inRange = (rect: PlacementRect) => {
+    if (!Number.isFinite(maxDistance)) return true;
+    const dx = Math.max(
+      anchor.x - (rect.x + rect.width),
+      rect.x - (anchor.x + anchor.width),
+      0,
+    );
+    const dy = Math.max(
+      anchor.y - (rect.y + rect.height),
+      rect.y - (anchor.y + anchor.height),
+      0,
+    );
+    return dx <= maxDistance && dy <= maxDistance;
+  };
 
   for (const side of sides) {
     const base = candidate(anchor, safeWidth, safeHeight, side, gap, 0);
@@ -124,15 +140,19 @@ export function findFreeSlot(
     }
   }
 
-  // 极端情况下退回右侧并向下排，至少保证不会落在原点。
-  // 设了 maxDistance 时把兜底位置拉回锚点附近：宁可轻微重叠，也不要落到视口外。
-  const fallback = candidate(anchor, safeWidth, safeHeight, "right", gap, maxRings + 1);
-  if (!Number.isFinite(maxDistance)) return { x: fallback.x, y: fallback.y };
+  // 没设 maxDistance 时保持旧行为：退回右侧并一路向下排，至少不落在原点。
+  if (!Number.isFinite(maxDistance)) {
+    const fallback = candidate(anchor, safeWidth, safeHeight, "right", gap, maxRings + 1);
+    return { x: fallback.x, y: fallback.y };
+  }
+
+  // 设了 maxDistance：退回 preferred 侧的贴边位。
+  // 贴边位的轴向间距恒为 gap（不随锚点尺寸变化），所以它天然落在锚点矩形外面：
+  // 既不会像「夹到 anchor ± maxDistance」那样落进宽包围盒内部，
+  // 也不会因为锚点比 maxDistance 宽而被判成超距。
+  // 宁可轻微重叠，也不要落到视口外——看不见的卡片比压住的更难自查。
   const near = candidate(anchor, safeWidth, safeHeight, preferred, gap, 0);
-  return {
-    x: Math.min(Math.max(near.x, anchor.x - maxDistance), anchor.x + maxDistance),
-    y: Math.min(Math.max(near.y, anchor.y - maxDistance), anchor.y + maxDistance),
-  };
+  return { x: near.x, y: near.y };
 }
 
 /** 一组节点的整体包围盒，用于“选中建任务”这类多选场景。 */
